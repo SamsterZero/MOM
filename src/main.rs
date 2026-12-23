@@ -147,6 +147,7 @@ fn main() -> ExitCode {
                 mic_enabled: settings.mic_enabled,
                 system_audio_enabled: settings.system_audio_enabled,
                 live_transcription: settings.live_transcription,
+                retention_policy: settings.retention_policy,
             };
             let started_at = format_iso8601_utc(SystemTime::now());
             match transcribe_and_export(

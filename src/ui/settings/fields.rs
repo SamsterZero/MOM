@@ -41,6 +41,7 @@ pub struct SettingsForm {
     pub live_switch: Switch,
     pub retention_dropdown: DropDown,
     pub theme_dropdown: DropDown,
+    pub meters_switch: Switch,
     pub on_top_switch: Switch,
 }
 
@@ -98,6 +99,7 @@ impl SettingsForm {
                 _ => ThemePreference::System,
             },
             toolbar_compact: true,
+            show_audio_meters: self.meters_switch.is_active(),
             always_on_top: self.on_top_switch.is_active(),
         }
     }

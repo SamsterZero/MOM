@@ -39,6 +39,10 @@ pub fn open_settings_window(
         .default_width(580)
         .default_height(680)
         .build();
+    win.add_css_class("mom-glass-window");
+    if !theme_manager.borrow().is_dark() {
+        win.add_css_class("mom-light");
+    }
 
     let outer = GtkBox::new(Orientation::Vertical, 12);
     outer.set_margin_top(14);
@@ -58,6 +62,7 @@ pub fn open_settings_window(
         .column_spacing(14)
         .margin_end(6)
         .build();
+    grid.add_css_class("mom-glass-section");
     scroll.set_child(Some(&grid));
     outer.append(&scroll);
 
@@ -215,7 +220,11 @@ pub fn open_settings_window(
     add_row(&grid, row, "Theme", &theme_dropdown);
     row += 1;
 
-    // 13. Always on top toggle (KDE Wayland KWin rule)
+    // 13. Show audio meters & Always on top toggles
+    let meters_switch = build_switch(current.show_audio_meters);
+    add_row(&grid, row, "Show audio meters", &meters_switch);
+    row += 1;
+
     let on_top_switch = build_switch(current.always_on_top);
     add_row(&grid, row, "Always on top", &on_top_switch);
     row += 1;
@@ -239,6 +248,7 @@ pub fn open_settings_window(
     let spacer = GtkBox::new(Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
     let cancel_btn = Button::with_label("Cancel");
+    cancel_btn.add_css_class("mom-btn-secondary");
     let save_btn = Button::with_label("Save");
     save_btn.add_css_class("suggested-action");
     btn_row.append(&quit_btn);
@@ -285,6 +295,7 @@ pub fn open_settings_window(
         live_switch,
         retention_dropdown,
         theme_dropdown,
+        meters_switch,
         on_top_switch,
     };
 

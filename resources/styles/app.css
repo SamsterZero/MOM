@@ -1,62 +1,436 @@
+/* Shared Liquid Glass Theme Resources */
+
 window.mom-toolbar {
-    border-radius: 12px;
+    background-color: transparent;
+    background-image: none;
+    border-radius: 999px;
 }
 
 .mom-toolbar-box {
-    padding: 8px 12px;
+    padding: 7px 14px;
+    border-radius: 999px;
+    background-color: rgba(20, 21, 26, 0.82);
+    background-image: none;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow:
+        0 10px 28px rgba(0, 0, 0, 0.48),
+        inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    color: #f5f5f7;
+    transition:
+        border-color 180ms ease,
+        box-shadow 180ms ease,
+        background-color 180ms ease;
+}
+
+.mom-toolbar-box.mom-state-recording {
+    background-color: rgba(22, 22, 28, 0.84);
+    border-color: rgba(244, 114, 182, 0.62);
+    box-shadow:
+        0 10px 28px rgba(0, 0, 0, 0.50),
+        0 0 12px rgba(244, 114, 182, 0.18),
+        inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.mom-toolbar-box.mom-state-paused {
+    background-color: rgba(24, 24, 30, 0.82);
+    border-color: rgba(245, 158, 11, 0.50);
+}
+
+.mom-toolbar-box.mom-state-busy {
+    background-color: rgba(20, 22, 28, 0.84);
+    border-color: rgba(96, 165, 250, 0.52);
+}
+
+.mom-toolbar-box.mom-state-error {
+    background-color: rgba(26, 20, 24, 0.85);
+    border-color: rgba(248, 113, 113, 0.62);
 }
 
 .mom-grip {
-    opacity: 0.6;
+    opacity: 0.85;
     padding: 0 2px;
 }
 
+button.mom-transport-btn {
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.14);
+    background-image: none;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20);
+    transition: background-color 150ms ease, border-color 150ms ease, opacity 150ms ease;
+}
+
+button.mom-transport-btn:hover:not(:disabled) {
+    background-color: rgba(255, 255, 255, 0.24);
+    border-color: rgba(255, 255, 255, 0.36);
+}
+
+button.mom-transport-btn:active:not(:disabled) {
+    background-color: rgba(255, 255, 255, 0.30);
+    border-color: rgba(255, 255, 255, 0.42);
+}
+
+button.mom-transport-btn:disabled {
+    opacity: 0.40;
+}
+
+button.mom-record-btn {
+    background-color: rgba(255, 255, 255, 0.16);
+}
+
+button.mom-recording-active {
+    background-color: rgba(59, 130, 246, 0.26);
+    border-color: rgba(96, 165, 250, 0.55);
+}
+
+button.mom-stop-btn:not(:disabled) {
+    background-color: rgba(239, 68, 68, 0.90);
+    border-color: rgba(255, 255, 255, 0.30);
+}
+
+button.mom-stop-btn:hover:not(:disabled) {
+    background-color: rgba(248, 113, 113, 0.96);
+}
+
+button.mom-stop-btn:active:not(:disabled) {
+    background-color: rgba(220, 38, 38, 0.96);
+}
+
+button.mom-icon-btn {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.11);
+    background-image: none;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15);
+    transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+button.mom-icon-btn:hover:not(:disabled) {
+    background-color: rgba(255, 255, 255, 0.20);
+    border-color: rgba(255, 255, 255, 0.30);
+}
+
+button.mom-icon-btn:active:not(:disabled) {
+    background-color: rgba(255, 255, 255, 0.26);
+    border-color: rgba(255, 255, 255, 0.36);
+}
+
 .mom-timer {
+    color: #f5f5f7;
     font-family: monospace;
+    font-variant-numeric: tabular-nums;
     font-weight: 700;
     font-size: 14px;
-    min-width: 52px;
+    min-width: 48px;
+    transition: color 150ms ease;
+}
+
+.mom-timer.mom-timer-paused {
+    color: #fcd34d;
 }
 
 .mom-status {
-    font-size: 12px;
+    font-size: 10px;
     font-weight: 600;
-    padding: 3px 8px;
-    border-radius: 999px;
-    background-color: alpha(currentColor, 0.10);
+    padding: 0 4px;
+    color: #4ade80;
+    transition: color 150ms ease;
 }
 
 .mom-status-recording {
-    color: #e01b24;
-    background-color: alpha(#e01b24, 0.14);
+    color: #fda4af;
 }
 
 .mom-status-paused {
-    color: #e5a50a;
-    background-color: alpha(#e5a50a, 0.16);
+    color: #fcd34d;
+}
+
+.mom-status-busy {
+    color: #93c5fd;
 }
 
 .mom-status-completed {
-    color: #2ec27e;
-    background-color: alpha(#2ec27e, 0.16);
+    color: #6ee7b7;
 }
 
 .mom-status-error {
-    color: #e01b24;
-    background-color: alpha(#e01b24, 0.16);
+    color: #fca5a5;
 }
 
+@keyframes mom-wave {
+    0%, 100% {
+        transform: scaleY(0.35);
+        opacity: 0.55;
+    }
+    50% {
+        transform: scaleY(1.0);
+        opacity: 1.0;
+    }
+}
+
+.mom-wave-box {
+    min-height: 12px;
+    padding: 1px 0;
+}
+
+.mom-wave-bar {
+    min-width: 2px;
+    min-height: 10px;
+    border-radius: 1px;
+    background-color: #93c5fd;
+    animation: mom-wave 900ms ease-in-out infinite;
+}
+
+.mom-wave-bar-1 { animation-delay: 0ms; }
+.mom-wave-bar-2 { animation-delay: 120ms; }
+.mom-wave-bar-3 { animation-delay: 240ms; }
+.mom-wave-bar-4 { animation-delay: 360ms; }
+.mom-wave-bar-5 { animation-delay: 480ms; }
+
 .mom-meter-icon {
-    opacity: 0.8;
+    opacity: 0.95;
+}
+
+.mom-meter-muted {
+    opacity: 0.58;
+}
+
+.mom-meter-disabled {
+    opacity: 0.38;
 }
 
 progressbar.mom-meter trough {
-    min-height: 5px;
-    min-width: 44px;
+    min-height: 6px;
+    min-width: 48px;
     border-radius: 3px;
+    background-color: rgba(255, 255, 255, 0.16);
+    background-image: repeating-linear-gradient(
+        90deg,
+        transparent 0px,
+        transparent 4px,
+        rgba(20, 21, 26, 0.72) 4px,
+        rgba(20, 21, 26, 0.72) 6px
+    );
 }
 
 progressbar.mom-meter progress {
-    min-height: 5px;
+    min-height: 6px;
     border-radius: 3px;
+    background-image: linear-gradient(90deg, #22c55e, #06b6d4);
+}
+
+/* Shared Liquid Glass Window, Card & Pill Surfaces (History & Settings) */
+
+window.mom-glass-window {
+    background-color: rgba(20, 21, 26, 0.94);
+    background-image: none;
+    color: #f5f5f7;
+}
+
+window.mom-glass-window.mom-light {
+    background-color: rgba(245, 246, 250, 0.96);
+    color: #111827;
+}
+
+.mom-light .mom-history-date {
+    font-size: 15px;
+    font-weight: 700;
+    opacity: 0.78;
+    margin-top: 8px;
+    margin-bottom: 2px;
+    padding-left: 2px;
+}
+
+.mom-glass-card {
+    background-color: rgba(0, 0, 0, 0.04);
+    border-color: rgba(0, 0, 0, 0.10);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.70);
+}
+
+.mom-light .mom-glass-card:hover {
+    background-color: rgba(0, 0, 0, 0.07);
+    border-color: rgba(0, 0, 0, 0.16);
+}
+
+.mom-light .mom-history-row {
+    border-bottom-color: rgba(0, 0, 0, 0.10);
+}
+
+.mom-light .mom-history-row:hover {
+    background-color: rgba(0, 0, 0, 0.03);
+}
+
+.mom-light .mom-glass-section {
+    background-color: rgba(0, 0, 0, 0.03);
+    border-color: rgba(0, 0, 0, 0.10);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.70);
+}
+
+.mom-light button.mom-btn-secondary {
+    background-color: rgba(0, 0, 0, 0.06);
+    border-color: rgba(0, 0, 0, 0.14);
+    color: #111827;
+}
+
+.mom-light button.mom-btn-secondary:hover:not(:disabled) {
+    background-color: rgba(0, 0, 0, 0.11);
+    border-color: rgba(0, 0, 0, 0.22);
+}
+
+.mom-light .mom-pill {
+    color: #374151;
+    background-color: rgba(0, 0, 0, 0.06);
+    border-color: rgba(0, 0, 0, 0.14);
+}
+
+.mom-light .mom-pill-completed {
+    color: #047857;
+    background-color: rgba(16, 185, 129, 0.14);
+    border-color: rgba(16, 185, 129, 0.30);
+}
+
+.mom-light .mom-pill-interrupted {
+    color: #b45309;
+    background-color: rgba(245, 158, 11, 0.16);
+    border-color: rgba(245, 158, 11, 0.32);
+}
+
+.mom-light .mom-pill-recovered {
+    color: #1d4ed8;
+    background-color: rgba(59, 130, 246, 0.14);
+    border-color: rgba(59, 130, 246, 0.30);
+}
+
+.mom-light .mom-pill-failed {
+    color: #b91c1c;
+    background-color: rgba(239, 68, 68, 0.14);
+    border-color: rgba(239, 68, 68, 0.30);
+}
+
+.mom-history-date {
+    font-size: 15px;
+    font-weight: 700;
+    opacity: 0.78;
+    margin-top: 8px;
+    margin-bottom: 2px;
+    padding-left: 2px;
+}
+
+.mom-history-time {
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.72;
+    min-width: 64px;
+}
+
+.mom-history-row {
+    padding: 10px 6px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+    background-color: transparent;
+    transition: background-color 150ms ease;
+}
+
+.mom-history-row:hover {
+    background-color: rgba(255, 255, 255, 0.04);
+}
+
+.mom-history-duration {
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.78;
+    padding: 0 4px;
+}
+
+.mom-glass-card {
+    padding: 10px 12px;
+    border-radius: 12px;
+    background-color: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.mom-glass-card:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.16);
+}
+
+.mom-glass-section {
+    padding: 14px 16px;
+    border-radius: 14px;
+    background-color: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.mom-pill {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    color: #cbd5e1;
+    background-color: rgba(148, 163, 184, 0.16);
+    border: 1px solid rgba(148, 163, 184, 0.24);
+}
+
+.mom-pill-completed {
+    color: #34d399;
+    background-color: rgba(52, 211, 153, 0.14);
+    border-color: rgba(52, 211, 153, 0.28);
+}
+
+.mom-pill-interrupted {
+    color: #fbbf24;
+    background-color: rgba(251, 191, 36, 0.14);
+    border-color: rgba(251, 191, 36, 0.28);
+}
+
+.mom-pill-recovered {
+    color: #60a5fa;
+    background-color: rgba(96, 165, 250, 0.14);
+    border-color: rgba(96, 165, 250, 0.28);
+}
+
+.mom-pill-failed {
+    color: #f87171;
+    background-color: rgba(248, 113, 113, 0.14);
+    border-color: rgba(248, 113, 113, 0.28);
+}
+
+button.mom-btn-secondary {
+    background-color: rgba(255, 255, 255, 0.07);
+    background-image: none;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 8px;
+    transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+button.mom-btn-secondary:hover:not(:disabled) {
+    background-color: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.22);
+}
+
+button.mom-btn-danger {
+    background-color: rgba(239, 68, 68, 0.86);
+    background-image: none;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    border-radius: 8px;
+    transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+button.mom-btn-danger:hover:not(:disabled) {
+    background-color: rgba(248, 113, 113, 0.94);
+    border-color: rgba(255, 255, 255, 0.34);
+}
+
+button.mom-btn-danger:active:not(:disabled) {
+    background-color: rgba(220, 38, 38, 0.96);
 }

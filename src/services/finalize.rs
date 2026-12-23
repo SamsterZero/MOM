@@ -36,7 +36,7 @@ pub fn state_status_label(state: &RecordingState, progress_pct: u8) -> String {
         }
     }
 }
-use crate::storage::settings::{AppSettings, ExportFormats, InferenceBackend};
+use crate::storage::settings::{AppSettings, ExportFormats, InferenceBackend, RetentionPolicy};
 use crate::transcription::engine::{TranscriptionEngine, TranscriptionOptions};
 use crate::transcription::models::resolve_model_path;
 use crate::transcription::{AudioSource, RecordingMetadata, TranscriptDocument, TranscriptStatus};
@@ -52,6 +52,7 @@ pub struct TranscribeJobConfig {
     pub mic_enabled: bool,
     pub system_audio_enabled: bool,
     pub live_transcription: bool,
+    pub retention_policy: RetentionPolicy,
 }
 
 impl TranscribeJobConfig {
@@ -66,6 +67,7 @@ impl TranscribeJobConfig {
             mic_enabled: settings.mic_enabled,
             system_audio_enabled: settings.system_audio_enabled,
             live_transcription: settings.live_transcription,
+            retention_policy: settings.retention_policy,
         }
     }
 }
@@ -204,6 +206,22 @@ pub fn transcribe_and_export(
     )
 }
 
+pub const EXPORT_ERR_PREFIX: &str = "__MOM_EXPORT_ERROR__:";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PipelineFailure {
+    Transcription(String),
+    Export(String),
+}
+
+impl std::fmt::Display for PipelineFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Transcription(e) | Self::Export(e) => f.write_str(e),
+        }
+    }
+}
+
 pub fn transcribe_and_export_with_progress(
     engine: &dyn TranscriptionEngine,
     mixed_wav: &Path,
@@ -213,7 +231,29 @@ pub fn transcribe_and_export_with_progress(
     cfg: &TranscribeJobConfig,
     on_progress: &(dyn Fn(u8) + Send + Sync),
 ) -> Result<Vec<PathBuf>, String> {
-    let wav_info = inspect_wav(mixed_wav).map_err(|e| e.to_string())?;
+    transcribe_and_export_detailed(
+        engine,
+        mixed_wav,
+        out_dir,
+        recording_id,
+        started_at,
+        cfg,
+        on_progress,
+    )
+    .map_err(|e| e.to_string())
+}
+
+pub fn transcribe_and_export_detailed(
+    engine: &dyn TranscriptionEngine,
+    mixed_wav: &Path,
+    out_dir: &Path,
+    recording_id: &str,
+    started_at: &str,
+    cfg: &TranscribeJobConfig,
+    on_progress: &(dyn Fn(u8) + Send + Sync),
+) -> Result<Vec<PathBuf>, PipelineFailure> {
+    let wav_info =
+        inspect_wav(mixed_wav).map_err(|e| PipelineFailure::Transcription(e.to_string()))?;
     let model_path = resolve_model_path(&cfg.model_dir, &cfg.model_name);
     let opts = TranscriptionOptions {
         model_path,
@@ -225,7 +265,7 @@ pub fn transcribe_and_export_with_progress(
 
     let output = engine
         .transcribe_file_with_progress(mixed_wav, &opts, on_progress)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| PipelineFailure::Transcription(e.to_string()))?;
 
     let mut audio_sources = Vec::new();
     if cfg.mic_enabled {
@@ -251,5 +291,28 @@ pub fn transcribe_and_export_with_progress(
         output.segments,
     );
 
-    export_all(&doc, out_dir, "transcript", &cfg.export_formats).map_err(|e| e.to_string())
+    match export_all(&doc, out_dir, "transcript", &cfg.export_formats) {
+        Ok(paths) => Ok(paths),
+        Err(err) => {
+            // Preserve a recovery transcript.json if possible so export can be retried
+            // without re-running Whisper transcription.
+            let recovery_json = out_dir.join("transcript.json");
+            if !recovery_json.exists()
+                && let Ok(body) = crate::export::json::render_json(&doc)
+            {
+                let _ = crate::export::atomic_write(&recovery_json, &body);
+            }
+            Err(PipelineFailure::Export(err.to_string()))
+        }
+    }
+}
+
+pub fn retry_export_from_transcript(
+    transcript_json: &Path,
+    out_dir: &Path,
+    formats: &ExportFormats,
+) -> Result<Vec<PathBuf>, String> {
+    let raw = fs::read_to_string(transcript_json).map_err(|e| e.to_string())?;
+    let doc: TranscriptDocument = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    export_all(&doc, out_dir, "transcript", formats).map_err(|e| e.to_string())
 }

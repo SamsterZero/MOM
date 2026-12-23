@@ -116,6 +116,10 @@ impl BackgroundJobs {
         self.transcribe.spawn(task);
     }
 
+    pub fn is_busy(&self) -> bool {
+        self.finalize.is_active() || self.transcribe.is_active()
+    }
+
     pub fn poll_finalize(&mut self) -> Option<FinalizeResult> {
         self.finalize.poll()
     }

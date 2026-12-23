@@ -28,7 +28,7 @@ pub fn recover_orphaned_sessions(output_root: &Path) -> Vec<PathBuf> {
     recovered
 }
 
-fn collect_segments(dir: &Path) -> Vec<CaptureArtifacts> {
+pub fn collect_segments(dir: &Path) -> Vec<CaptureArtifacts> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };

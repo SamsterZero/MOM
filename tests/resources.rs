@@ -19,7 +19,12 @@ fn all_action_icons_are_bundled() {
         "x",
         "minus",
         "rotate-cw",
+        "history",
         "folder",
+        "save",
+        "trash-2",
+        "check",
+        "alert-triangle",
     ];
 
     for name in expected_icons {
