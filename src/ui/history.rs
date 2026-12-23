@@ -13,11 +13,16 @@ use crate::services::recording_service::RecordingService;
 use crate::storage::database::{RecordingRecord, RecordingStatus};
 use crate::ui::components::icons;
 
+const PAGE_SIZE: usize = 50;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HistoryFilter {
     All,
     Completed,
-    Failed,
+    Interrupted,
+    Recovered,
+    TranscriptionFailed,
+    ExportFailed,
 }
 
 pub fn filter_records<'a>(
@@ -32,12 +37,39 @@ pub fn filter_records<'a>(
             let status_ok = match filter {
                 HistoryFilter::All => true,
                 HistoryFilter::Completed => rec.status == RecordingStatus::Completed,
-                HistoryFilter::Failed => rec.status == RecordingStatus::Failed,
+                HistoryFilter::Interrupted => rec.status == RecordingStatus::Interrupted,
+                HistoryFilter::Recovered => rec.status == RecordingStatus::Recovered,
+                HistoryFilter::TranscriptionFailed => {
+                    matches!(
+                        rec.status,
+                        RecordingStatus::TranscriptionFailed | RecordingStatus::Failed
+                    )
+                }
+                HistoryFilter::ExportFailed => rec.status == RecordingStatus::ExportFailed,
             };
             let title_ok = q.is_empty() || rec.title.to_lowercase().contains(&q);
             status_ok && title_ok
         })
         .collect()
+}
+
+pub fn status_display_label(status: RecordingStatus) -> &'static str {
+    match status {
+        RecordingStatus::Completed => "Completed",
+        RecordingStatus::Interrupted => "Interrupted",
+        RecordingStatus::Recovered => "Recovered",
+        RecordingStatus::TranscriptionFailed | RecordingStatus::Failed => "Transcription Failed",
+        RecordingStatus::ExportFailed => "Export Failed",
+        RecordingStatus::Recording => "Recording",
+        RecordingStatus::Transcribing => "Transcribing",
+    }
+}
+
+pub fn has_usable_transcript(rec: &RecordingRecord) -> bool {
+    rec.export_paths
+        .iter()
+        .any(|p| p.extension().and_then(|e| e.to_str()) == Some("json") && p.exists())
+        || rec.session_dir.join("transcript.json").exists()
 }
 
 fn open_path_with_system(path: &Path) {
@@ -69,7 +101,14 @@ pub fn open_history_window(
     search_entry.set_hexpand(true);
     search_entry.set_placeholder_text(Some("Search recordings by title…"));
     let filter_dropdown = DropDown::new(
-        Some(StringList::new(&["All", "Completed", "Failed"])),
+        Some(StringList::new(&[
+            "All",
+            "Completed",
+            "Interrupted",
+            "Recovered",
+            "Transcription Failed",
+            "Export Failed",
+        ])),
         None::<gtk4::Expression>,
     );
     let refresh_btn = icons::icon_button("rotate-cw", "Refresh history", is_dark);
@@ -88,32 +127,41 @@ pub fn open_history_window(
     scroll.set_child(Some(&list_box));
     outer.append(&scroll);
 
-    let load_records =
-        |svc: &Rc<RefCell<RecordingService>>| -> Result<Vec<RecordingRecord>, String> {
-            let borrowed = svc.borrow();
-            let store = borrowed
-                .store()
-                .ok_or_else(|| "Recording history database is unavailable.".to_string())?;
-            store.list_recent(100)
-        };
-    let all_records: Rc<RefCell<Result<Vec<RecordingRecord>, String>>> =
-        Rc::new(RefCell::new(load_records(&service)));
+    let load_page = |svc: &Rc<RefCell<RecordingService>>,
+                     limit: usize,
+                     offset: usize|
+     -> Result<(Vec<RecordingRecord>, usize), String> {
+        let borrowed = svc.borrow();
+        let store = borrowed
+            .store()
+            .ok_or_else(|| "Recording history database is unavailable.".to_string())?;
+        let total = store.count_all()?;
+        let page = store.list_page(limit, offset)?;
+        Ok((page, total))
+    };
+    type HistoryPageState = Rc<RefCell<Result<(Vec<RecordingRecord>, usize), String>>>;
+    let state: HistoryPageState = Rc::new(RefCell::new(load_page(&service, PAGE_SIZE, 0)));
+
+    let load_more_btn = Button::with_label("Load More");
+    load_more_btn.set_halign(Align::Center);
 
     let rebuild_list = {
-        let all_records = Rc::clone(&all_records);
+        let state = Rc::clone(&state);
         let list_box = list_box.clone();
         let search_entry = search_entry.clone();
         let filter_dropdown = filter_dropdown.clone();
         let service = Rc::clone(&service);
         let win_ref = win.clone();
+        let load_more_btn = load_more_btn.clone();
         move || {
             while let Some(child) = list_box.first_child() {
                 list_box.remove(&child);
             }
-            let guard = all_records.borrow();
-            let records = match &*guard {
-                Ok(recs) => recs,
+            let guard = state.borrow();
+            let (records, total) = match &*guard {
+                Ok(pair) => pair,
                 Err(err) => {
+                    load_more_btn.set_visible(false);
                     let err_lbl = Label::new(Some(err));
                     err_lbl.set_wrap(true);
                     err_lbl.add_css_class("dim-label");
@@ -122,6 +170,11 @@ pub fn open_history_window(
                     return;
                 }
             };
+            load_more_btn.set_visible(records.len() < *total);
+            if *total > records.len() {
+                load_more_btn
+                    .set_label(&format!("Load More ({} remaining)", total - records.len()));
+            }
             if records.is_empty() {
                 let empty = Label::new(Some("No recordings in library yet."));
                 empty.add_css_class("dim-label");
@@ -131,7 +184,10 @@ pub fn open_history_window(
             }
             let filter = match filter_dropdown.selected() {
                 1 => HistoryFilter::Completed,
-                2 => HistoryFilter::Failed,
+                2 => HistoryFilter::Interrupted,
+                3 => HistoryFilter::Recovered,
+                4 => HistoryFilter::TranscriptionFailed,
+                5 => HistoryFilter::ExportFailed,
                 _ => HistoryFilter::All,
             };
             let matches = filter_records(records, search_entry.text().as_str(), filter);
@@ -159,21 +215,46 @@ pub fn open_history_window(
     }
     {
         let svc = Rc::clone(&service);
-        let all_records = Rc::clone(&all_records);
-        let rebuild = rebuild_list;
+        let state = Rc::clone(&state);
+        let rebuild = rebuild_list.clone();
         refresh_btn.connect_clicked(move |_| {
-            *all_records.borrow_mut() = load_records(&svc);
+            let loaded_len = state
+                .borrow()
+                .as_ref()
+                .map(|(r, _)| r.len().max(PAGE_SIZE))
+                .unwrap_or(PAGE_SIZE);
+            *state.borrow_mut() = load_page(&svc, loaded_len, 0);
+            rebuild();
+        });
+    }
+    {
+        let svc = Rc::clone(&service);
+        let state = Rc::clone(&state);
+        let rebuild = rebuild_list;
+        load_more_btn.connect_clicked(move |_| {
+            let offset = state.borrow().as_ref().map(|(r, _)| r.len()).unwrap_or(0);
+            if let Ok((mut next_page, total)) = load_page(&svc, PAGE_SIZE, offset)
+                && let Ok((existing, total_ref)) = &mut *state.borrow_mut()
+            {
+                existing.append(&mut next_page);
+                *total_ref = total;
+            }
             rebuild();
         });
     }
 
+    let footer = GtkBox::new(Orientation::Horizontal, 8);
+    footer.append(&load_more_btn);
+    let spacer = GtkBox::new(Orientation::Horizontal, 0);
+    spacer.set_hexpand(true);
+    footer.append(&spacer);
     let close_btn = Button::with_label("Close");
-    close_btn.set_halign(Align::End);
     {
         let win_ref = win.clone();
         close_btn.connect_clicked(move |_| win_ref.close());
     }
-    outer.append(&close_btn);
+    footer.append(&close_btn);
+    outer.append(&footer);
 
     win.set_child(Some(&outer));
     win.present();
@@ -195,21 +276,23 @@ fn build_history_row(
     title.set_halign(Align::Start);
     info.append(&title);
 
-    let status_txt = match rec.status {
-        RecordingStatus::Completed => format!(
-            "{:.1}s • {} • {}",
-            rec.duration_seconds,
-            rec.started_at,
-            rec.retention_summary.as_deref().unwrap_or("completed")
-        ),
-        RecordingStatus::Failed => format!(
-            "{:.1}s • Failed: {}",
-            rec.duration_seconds,
-            rec.error_message.as_deref().unwrap_or("unknown error")
-        ),
-        RecordingStatus::Recording => "Recording…".to_string(),
-        RecordingStatus::Transcribing => "Transcribing…".to_string(),
+    let status_lbl = status_display_label(rec.status);
+    let retention_txt = if let Some(summary) = rec.retention_summary.as_deref() {
+        summary.to_string()
+    } else if rec.status == RecordingStatus::Completed && !rec.retention_applied {
+        "retention pending".to_string()
+    } else {
+        "audio preserved".to_string()
     };
+    let detail = rec
+        .error_message
+        .as_deref()
+        .map(|e| format!(" • {e}"))
+        .unwrap_or_default();
+    let status_txt = format!(
+        "{status_lbl} • {:.1}s • {} • {retention_txt}{detail}",
+        rec.duration_seconds, rec.started_at
+    );
     let sub = Label::new(Some(&status_txt));
     sub.set_halign(Align::Start);
     sub.set_wrap(true);
@@ -232,7 +315,32 @@ fn build_history_row(
         row.append(&dir_btn);
     }
 
-    if rec.status == RecordingStatus::Failed && rec.mixed_path.as_ref().is_some_and(|p| p.exists())
+    if rec.status == RecordingStatus::ExportFailed && has_usable_transcript(rec) {
+        let export_btn = Button::with_label("Retry Export");
+        export_btn.set_tooltip_text(Some("Retry exporting from existing transcript"));
+        let svc_ref = Rc::clone(service);
+        let win_ref = win.clone();
+        let rec_clone = rec.clone();
+        export_btn.connect_clicked(move |_| {
+            if let Err(err) = svc_ref
+                .borrow_mut()
+                .retry_export_history_record(rec_clone.clone())
+            {
+                eprintln!("history export retry ignored: {err}");
+            }
+            win_ref.close();
+        });
+        row.append(&export_btn);
+    }
+
+    if matches!(
+        rec.status,
+        RecordingStatus::Interrupted
+            | RecordingStatus::Recovered
+            | RecordingStatus::TranscriptionFailed
+            | RecordingStatus::ExportFailed
+            | RecordingStatus::Failed
+    ) && rec.mixed_path.as_ref().is_some_and(|p| p.exists())
     {
         let retry_btn = icons::icon_button("rotate-cw", "Retry transcription", is_dark);
         let svc_ref = Rc::clone(service);
@@ -280,13 +388,32 @@ mod tests {
     fn filters_history_by_title_and_status() {
         let records = vec![
             sample("1", "Weekly Standup", RecordingStatus::Completed),
-            sample("2", "Design Review", RecordingStatus::Failed),
-            sample("3", "Standup Retro", RecordingStatus::Failed),
+            sample("2", "Design Review", RecordingStatus::Interrupted),
+            sample("3", "Standup Retro", RecordingStatus::TranscriptionFailed),
+            sample("4", "Export Check", RecordingStatus::ExportFailed),
+            sample("5", "Crash Recovery", RecordingStatus::Recovered),
         ];
 
-        assert_eq!(filter_records(&records, "", HistoryFilter::All).len(), 3);
-        let standup_failed = filter_records(&records, "standup", HistoryFilter::Failed);
+        assert_eq!(filter_records(&records, "", HistoryFilter::All).len(), 5);
+        let standup_failed =
+            filter_records(&records, "standup", HistoryFilter::TranscriptionFailed);
         assert_eq!(standup_failed.len(), 1);
         assert_eq!(standup_failed[0].id, "3");
+        assert_eq!(
+            filter_records(&records, "", HistoryFilter::Interrupted).len(),
+            1
+        );
+        assert_eq!(
+            filter_records(&records, "", HistoryFilter::Recovered).len(),
+            1
+        );
+        assert_eq!(
+            filter_records(&records, "", HistoryFilter::ExportFailed).len(),
+            1
+        );
+        assert_eq!(
+            status_display_label(RecordingStatus::ExportFailed),
+            "Export Failed"
+        );
     }
 }

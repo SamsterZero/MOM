@@ -197,12 +197,12 @@ fn recovers_interrupted_records_older_than_latest_100_and_handles_missing_audio(
     assert_eq!(reconciled, 2);
 
     let r1 = store.get("old-transcribing").unwrap().unwrap();
-    assert_eq!(r1.status, RecordingStatus::Failed);
+    assert_eq!(r1.status, RecordingStatus::Interrupted);
     assert!(r1.mixed_path.is_some());
     assert!(r1.error_message.unwrap().contains("ready to retry"));
 
     let r2 = store.get("old-recording-missing").unwrap().unwrap();
-    assert_eq!(r2.status, RecordingStatus::Failed);
+    assert_eq!(r2.status, RecordingStatus::Interrupted);
     assert!(r2.mixed_path.is_none());
     assert!(r2.error_message.unwrap().contains("mixed audio missing"));
 

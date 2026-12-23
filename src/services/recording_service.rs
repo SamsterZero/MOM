@@ -10,10 +10,12 @@ use crate::core::logging;
 use crate::core::time::format_iso8601_utc;
 use crate::services::capture_mode::CaptureMode;
 use crate::services::finalize::{
-    TranscribeJobConfig, finalize_segments, state_status_label, transcribe_and_export_with_progress,
+    EXPORT_ERR_PREFIX, PipelineFailure, TranscribeJobConfig, finalize_segments,
+    retry_export_from_transcript, state_status_label, transcribe_and_export_detailed,
 };
 use crate::services::history::{
-    build_record, complete_and_apply_retention, reconcile_store_records, save_record,
+    build_active_record, build_record, complete_and_apply_retention, persist_failed_session,
+    reconcile_store_records, register_recovered_session, save_record,
 };
 use crate::services::jobs::{BackgroundJobs, FinalizeResult, TranscribeResult};
 use crate::services::recovery::recover_orphaned_sessions;
@@ -58,6 +60,10 @@ impl RecordingService {
                 None
             }
         };
+        Self::from_settings_with_store(settings, store)
+    }
+
+    pub fn from_settings_with_store(settings: &AppSettings, store: Option<RecordingStore>) -> Self {
         let recovered = recover_orphaned_sessions(&settings.output_dir);
         let warning = (!recovered.is_empty()).then(|| {
             let msg = format!("Recovered {} interrupted recording(s)", recovered.len());
@@ -67,17 +73,9 @@ impl RecordingService {
         let cfg = TranscribeJobConfig::from_settings(settings);
         let now_iso = format_iso8601_utc(SystemTime::now());
         for dir in &recovered {
-            let artifacts = CaptureArtifacts {
-                mic_path: dir.join("mic.wav").exists().then(|| dir.join("mic.wav")),
-                system_path: dir
-                    .join("system.wav")
-                    .exists()
-                    .then(|| dir.join("system.wav")),
-                mixed_path: dir.join("mixed.wav"),
-            };
-            let mut rec = build_record(dir, &now_iso, &artifacts, &cfg, RecordingStatus::Failed);
-            rec.error_message = Some("Interrupted recording recovered; ready to transcribe".into());
-            let _ = save_record(store.as_ref(), &rec);
+            if let Err(err) = register_recovered_session(store.as_ref(), dir, &now_iso, &cfg) {
+                logging::warn(&format!("recovered session registration warning: {err}"));
+            }
         }
         if let Some(db) = store.as_ref()
             && let Err(err) = reconcile_store_records(db)
@@ -189,13 +187,39 @@ impl RecordingService {
 
         let idx = self.segment_index;
         self.segment_index += 1;
+        let started_at = self
+            .started_at_iso
+            .clone()
+            .unwrap_or_else(|| format_iso8601_utc(SystemTime::now()));
         match self.mode.spawn_segment(&dir, idx) {
             Ok(cap) => {
                 self.current_segment_mixed = Some(dir.join(format!("seg_{idx:03}_mixed.wav")));
                 self.active_capture = Some(cap);
+                let rec = build_active_record(
+                    &dir,
+                    &started_at,
+                    &self.transcribe_cfg,
+                    RecordingStatus::Recording,
+                );
+                if let Err(save_err) = save_record(self.store.as_ref(), &rec) {
+                    logging::warn(&format!("history save warning: {save_err}"));
+                }
+                self.current_record = Some(rec);
                 self.session.mark_recording(now)?;
             }
-            Err(err) => self.session.fail(err),
+            Err(err) => {
+                if let Ok(rec) = persist_failed_session(
+                    self.store.as_ref(),
+                    &dir,
+                    &started_at,
+                    self.current_record.as_ref(),
+                    &self.transcribe_cfg,
+                    &err,
+                ) {
+                    self.current_record = Some(rec);
+                }
+                self.session.fail(err);
+            }
         }
         Ok(())
     }
@@ -205,7 +229,26 @@ impl RecordingService {
         if let Some(cap) = self.active_capture.take() {
             match cap.stop_cleanly() {
                 Ok(artifacts) => self.segments.push(artifacts),
-                Err(err) => self.session.fail(format!("pause failed: {err}")),
+                Err(err) => {
+                    let msg = format!("pause failed: {err}");
+                    if let Some(dir) = self.session_dir.as_deref() {
+                        let started_at = self
+                            .started_at_iso
+                            .clone()
+                            .unwrap_or_else(|| format_iso8601_utc(SystemTime::now()));
+                        if let Ok(rec) = persist_failed_session(
+                            self.store.as_ref(),
+                            dir,
+                            &started_at,
+                            self.current_record.as_ref(),
+                            &self.transcribe_cfg,
+                            &msg,
+                        ) {
+                            self.current_record = Some(rec);
+                        }
+                    }
+                    self.session.fail(msg);
+                }
             }
         }
         Ok(())
@@ -227,7 +270,24 @@ impl RecordingService {
                 self.current_segment_mixed = Some(dir.join(format!("seg_{idx:03}_mixed.wav")));
                 self.active_capture = Some(cap);
             }
-            Err(err) => self.session.fail(format!("resume failed: {err}")),
+            Err(err) => {
+                let msg = format!("resume failed: {err}");
+                let started_at = self
+                    .started_at_iso
+                    .clone()
+                    .unwrap_or_else(|| format_iso8601_utc(SystemTime::now()));
+                if let Ok(rec) = persist_failed_session(
+                    self.store.as_ref(),
+                    &dir,
+                    &started_at,
+                    self.current_record.as_ref(),
+                    &self.transcribe_cfg,
+                    &msg,
+                ) {
+                    self.current_record = Some(rec);
+                }
+                self.session.fail(msg);
+            }
         }
         Ok(())
     }
@@ -251,10 +311,12 @@ impl RecordingService {
     }
 
     pub fn retry_history_record(&mut self, record: RecordingRecord) -> Result<(), TransitionError> {
-        if !matches!(
-            self.session.state(),
-            RecordingState::Idle | RecordingState::Completed | RecordingState::Error(_)
-        ) {
+        if self.jobs.is_busy()
+            || !matches!(
+                self.session.state(),
+                RecordingState::Idle | RecordingState::Completed | RecordingState::Error(_)
+            )
+        {
             return Err(TransitionError {
                 from: self.session.state().clone(),
                 to: RecordingState::Transcribing,
@@ -291,7 +353,67 @@ impl RecordingService {
         Ok(())
     }
 
+    pub fn retry_export_history_record(
+        &mut self,
+        record: RecordingRecord,
+    ) -> Result<(), TransitionError> {
+        if self.jobs.is_busy()
+            || !matches!(
+                self.session.state(),
+                RecordingState::Idle | RecordingState::Completed | RecordingState::Error(_)
+            )
+        {
+            return Err(TransitionError {
+                from: self.session.state().clone(),
+                to: RecordingState::Transcribing,
+            });
+        }
+        let transcript_json = record
+            .export_paths
+            .iter()
+            .find(|p| p.extension().and_then(|e| e.to_str()) == Some("json") && p.exists())
+            .cloned()
+            .unwrap_or_else(|| record.session_dir.join("transcript.json"));
+        if !transcript_json.exists() {
+            self.session
+                .fail("usable transcript.json missing for export retry");
+            return Ok(());
+        }
+
+        self.session.begin_initializing()?;
+        self.session.mark_recording(Instant::now())?;
+        self.session.begin_finalizing(Instant::now())?;
+        self.session.begin_transcribing()?;
+
+        let out_dir = record.session_dir.clone();
+        let formats = self.transcribe_cfg.export_formats.clone();
+        self.session_dir = Some(out_dir.clone());
+        self.started_at_iso = Some(record.started_at.clone());
+        self.current_record = Some(record);
+        self.transcribe_progress.store(100, Ordering::Relaxed);
+        self.active_job_id = self.next_job_id;
+        self.next_job_id += 1;
+
+        self.jobs.spawn_transcribe(move || {
+            retry_export_from_transcript(&transcript_json, &out_dir, &formats)
+                .map_err(|e| format!("{EXPORT_ERR_PREFIX}{e}"))
+        });
+        Ok(())
+    }
+
     pub fn retry_transcription(&mut self) -> Result<(), TransitionError> {
+        if self.jobs.is_busy() {
+            return Err(TransitionError {
+                from: self.session.state().clone(),
+                to: RecordingState::Transcribing,
+            });
+        }
+        if let Some(rec) = self.current_record.clone()
+            && rec.status == RecordingStatus::ExportFailed
+            && rec.session_dir.join("transcript.json").exists()
+        {
+            return self.retry_export_history_record(rec);
+        }
         let Some(artifacts) = self.last_artifacts.clone() else {
             return Ok(());
         };
@@ -394,16 +516,22 @@ impl RecordingService {
                 }
                 if let Some(dir) = &self.session_dir {
                     let started_at = self
-                        .started_at_iso
-                        .clone()
+                        .current_record
+                        .as_ref()
+                        .map(|r| r.started_at.clone())
+                        .or_else(|| self.started_at_iso.clone())
                         .unwrap_or_else(|| format_iso8601_utc(SystemTime::now()));
-                    let rec = build_record(
+                    let mut rec = build_record(
                         dir,
                         &started_at,
                         &artifacts,
                         &self.transcribe_cfg,
                         RecordingStatus::Transcribing,
                     );
+                    if let Some(old) = &self.current_record {
+                        rec.title = old.title.clone();
+                        rec.settings_snapshot_json = old.settings_snapshot_json.clone();
+                    }
                     if let Err(err) = save_record(self.store.as_ref(), &rec) {
                         logging::warn(&format!("history save warning: {err}"));
                     }
@@ -414,7 +542,25 @@ impl RecordingService {
                     self.spawn_transcription_with_cfg(artifacts, cfg);
                 }
             }
-            Err(err) => self.session.fail(err),
+            Err(err) => {
+                if let Some(dir) = self.session_dir.as_deref() {
+                    let started_at = self
+                        .started_at_iso
+                        .clone()
+                        .unwrap_or_else(|| format_iso8601_utc(SystemTime::now()));
+                    if let Ok(rec) = persist_failed_session(
+                        self.store.as_ref(),
+                        dir,
+                        &started_at,
+                        self.current_record.as_ref(),
+                        &self.transcribe_cfg,
+                        &err,
+                    ) {
+                        self.current_record = Some(rec);
+                    }
+                }
+                self.session.fail(err);
+            }
         }
     }
 
@@ -438,14 +584,20 @@ impl RecordingService {
                 let _ = self.session.mark_completed();
             }
             Err(err) => {
+                let (status, clean_err) =
+                    if let Some(export_err) = err.strip_prefix(EXPORT_ERR_PREFIX) {
+                        (RecordingStatus::ExportFailed, export_err.to_string())
+                    } else {
+                        (RecordingStatus::TranscriptionFailed, err)
+                    };
                 if let Some(rec) = self.current_record.as_mut() {
-                    rec.status = RecordingStatus::Failed;
-                    rec.error_message = Some(err.clone());
+                    rec.status = status;
+                    rec.error_message = Some(clean_err.clone());
                     if let Err(save_err) = save_record(self.store.as_ref(), rec) {
                         logging::warn(&format!("history save warning: {save_err}"));
                     }
                 }
-                self.session.fail(err);
+                self.session.fail(clean_err);
             }
         }
     }
@@ -474,7 +626,7 @@ impl RecordingService {
         self.next_job_id += 1;
 
         self.jobs.spawn_transcribe(move || {
-            transcribe_and_export_with_progress(
+            transcribe_and_export_detailed(
                 engine.as_ref(),
                 &artifacts.mixed_path,
                 &dir,
@@ -483,6 +635,10 @@ impl RecordingService {
                 &cfg,
                 &|pct| progress.store(pct, Ordering::Relaxed),
             )
+            .map_err(|failure| match failure {
+                PipelineFailure::Transcription(e) => e,
+                PipelineFailure::Export(e) => format!("{EXPORT_ERR_PREFIX}{e}"),
+            })
         });
     }
 

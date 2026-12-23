@@ -13,6 +13,10 @@ pub enum RecordingStatus {
     Recording,
     Transcribing,
     Completed,
+    Interrupted,
+    Recovered,
+    TranscriptionFailed,
+    ExportFailed,
     Failed,
 }
 
@@ -22,6 +26,10 @@ impl RecordingStatus {
             Self::Recording => "recording",
             Self::Transcribing => "transcribing",
             Self::Completed => "completed",
+            Self::Interrupted => "interrupted",
+            Self::Recovered => "recovered",
+            Self::TranscriptionFailed => "transcription_failed",
+            Self::ExportFailed => "export_failed",
             Self::Failed => "failed",
         }
     }
@@ -31,6 +39,10 @@ impl RecordingStatus {
             "recording" => Self::Recording,
             "transcribing" => Self::Transcribing,
             "completed" => Self::Completed,
+            "interrupted" => Self::Interrupted,
+            "recovered" => Self::Recovered,
+            "transcription_failed" => Self::TranscriptionFailed,
+            "export_failed" => Self::ExportFailed,
             _ => Self::Failed,
         }
     }
@@ -172,22 +184,34 @@ impl RecordingStore {
     }
 
     pub fn list_recent(&self, limit: usize) -> Result<Vec<RecordingRecord>, String> {
+        self.list_page(limit, 0)
+    }
+
+    pub fn list_page(&self, limit: usize, offset: usize) -> Result<Vec<RecordingRecord>, String> {
         let mut stmt = self
             .conn
             .prepare(
                 "SELECT id, title, started_at, duration_seconds, status, error_message,
                         session_dir, mic_path, system_path, mixed_path, export_paths_json,
                         retention_policy, retention_applied, retention_summary, settings_snapshot_json
-                 FROM recordings ORDER BY started_at DESC LIMIT ?1",
+                 FROM recordings ORDER BY started_at DESC LIMIT ?1 OFFSET ?2",
             )
             .map_err(|e| e.to_string())?;
 
         let rows = stmt
-            .query_map(params![limit as i64], row_to_record)
+            .query_map(params![limit as i64, offset as i64], row_to_record)
             .map_err(|e| e.to_string())?;
 
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())
+    }
+
+    pub fn count_all(&self) -> Result<usize, String> {
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM recordings", [], |row| row.get(0))
+            .map_err(|e| e.to_string())?;
+        Ok(count.max(0) as usize)
     }
 
     /// Returns all records that were interrupted (`recording` / `transcribing`) or have
