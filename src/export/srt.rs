@@ -14,7 +14,11 @@ pub fn render_srt(doc: &TranscriptDocument) -> String {
     for (idx, seg) in doc.transcript.segments.iter().enumerate() {
         let start = format_srt_time(seg.start_seconds);
         let end = format_srt_time(seg.end_seconds);
-        out.push_str(&format!("{}\n{start} --> {end}\n{}\n\n", idx + 1, seg.text.trim()));
+        out.push_str(&format!(
+            "{}\n{start} --> {end}\n{}\n\n",
+            idx + 1,
+            seg.text.trim()
+        ));
     }
     out
 }

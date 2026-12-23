@@ -261,9 +261,10 @@ impl RecordingService {
                 logging::warn(&format!("capture warning: {warn}"));
                 self.warning = Some(warn);
             }
-            if let (Some(worker), Some(mixed_path)) =
-                (self.live_worker.as_mut(), self.current_segment_mixed.as_deref())
-            {
+            if let (Some(worker), Some(mixed_path)) = (
+                self.live_worker.as_mut(),
+                self.current_segment_mixed.as_deref(),
+            ) {
                 worker.maybe_poll_file(mixed_path);
             }
         }

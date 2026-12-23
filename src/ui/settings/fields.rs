@@ -268,7 +268,9 @@ pub fn build_model_actions(
         let model_dir_entry = model_dir_entry.clone();
         let status = status.clone();
         import_btn.connect_clicked(move |_| {
-            let dialog = FileDialog::builder().title("Import Whisper GGML Model").build();
+            let dialog = FileDialog::builder()
+                .title("Import Whisper GGML Model")
+                .build();
             let name = WHISPER_MODELS
                 .get(model_dropdown.selected() as usize)
                 .copied()

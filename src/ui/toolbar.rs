@@ -135,7 +135,10 @@ pub fn build_toolbar_window(
             icons::set_action_icon(&grip, "grip-vertical", color);
             icons::set_action_icon(&mic_icon, "mic", color);
             icons::set_action_icon(&sys_icon, "volume-2", color);
-            if let Some(img) = retry_btn.child().and_then(|w| w.downcast::<gtk4::Image>().ok()) {
+            if let Some(img) = retry_btn
+                .child()
+                .and_then(|w| w.downcast::<gtk4::Image>().ok())
+            {
                 icons::set_action_icon(&img, "rotate-cw", color);
             }
             if let Some(img) = settings_btn
