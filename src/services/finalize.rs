@@ -36,7 +36,7 @@ pub fn state_status_label(state: &RecordingState, progress_pct: u8) -> String {
         }
     }
 }
-use crate::storage::settings::{AppSettings, ExportFormats, InferenceBackend};
+use crate::storage::settings::{AppSettings, ExportFormats, InferenceBackend, RetentionPolicy};
 use crate::transcription::engine::{TranscriptionEngine, TranscriptionOptions};
 use crate::transcription::models::resolve_model_path;
 use crate::transcription::{AudioSource, RecordingMetadata, TranscriptDocument, TranscriptStatus};
@@ -52,6 +52,7 @@ pub struct TranscribeJobConfig {
     pub mic_enabled: bool,
     pub system_audio_enabled: bool,
     pub live_transcription: bool,
+    pub retention_policy: RetentionPolicy,
 }
 
 impl TranscribeJobConfig {
@@ -66,6 +67,7 @@ impl TranscribeJobConfig {
             mic_enabled: settings.mic_enabled,
             system_audio_enabled: settings.system_audio_enabled,
             live_transcription: settings.live_transcription,
+            retention_policy: settings.retention_policy,
         }
     }
 }

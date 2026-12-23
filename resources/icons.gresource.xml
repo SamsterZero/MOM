@@ -12,6 +12,7 @@
         <file alias="scalable/actions/x-symbolic.svg">icons/x.svg</file>
         <file alias="scalable/actions/minus-symbolic.svg">icons/minus.svg</file>
         <file alias="scalable/actions/rotate-cw-symbolic.svg">icons/rotate-cw.svg</file>
+        <file alias="scalable/actions/history-symbolic.svg">icons/history.svg</file>
         <file alias="scalable/actions/folder-symbolic.svg">icons/folder.svg</file>
     </gresource>
 </gresources>

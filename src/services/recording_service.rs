@@ -12,8 +12,10 @@ use crate::services::capture_mode::CaptureMode;
 use crate::services::finalize::{
     TranscribeJobConfig, finalize_segments, state_status_label, transcribe_and_export_with_progress,
 };
+use crate::services::history::{build_record, complete_and_apply_retention, save_record};
 use crate::services::jobs::{BackgroundJobs, FinalizeResult, TranscribeResult};
 use crate::services::recovery::recover_orphaned_sessions;
+use crate::storage::database::{RecordingRecord, RecordingStatus, RecordingStore};
 use crate::storage::settings::AppSettings;
 use crate::transcription::engine::{TranscriptionEngine, TranscriptionOptions};
 use crate::transcription::models::resolve_model_path;
@@ -35,6 +37,8 @@ pub struct RecordingService {
     transcribe_progress: Arc<AtomicU8>,
     live_worker: Option<LiveTranscriptionWorker>,
     current_segment_mixed: Option<PathBuf>,
+    store: Option<RecordingStore>,
+    current_record: Option<RecordingRecord>,
     engine: Arc<dyn TranscriptionEngine>,
     last_artifacts: Option<CaptureArtifacts>,
     last_exports: Vec<PathBuf>,
@@ -43,12 +47,34 @@ pub struct RecordingService {
 
 impl RecordingService {
     pub fn from_settings(settings: &AppSettings) -> Self {
+        let store = match RecordingStore::open_default() {
+            Ok(db) => Some(db),
+            Err(err) => {
+                logging::warn(&format!("failed to open SQLite history store: {err}"));
+                None
+            }
+        };
         let recovered = recover_orphaned_sessions(&settings.output_dir);
         let warning = (!recovered.is_empty()).then(|| {
             let msg = format!("Recovered {} interrupted recording(s)", recovered.len());
             logging::warn(&msg);
             msg
         });
+        let cfg = TranscribeJobConfig::from_settings(settings);
+        let now_iso = format_iso8601_utc(SystemTime::now());
+        for dir in &recovered {
+            let artifacts = CaptureArtifacts {
+                mic_path: dir.join("mic.wav").exists().then(|| dir.join("mic.wav")),
+                system_path: dir
+                    .join("system.wav")
+                    .exists()
+                    .then(|| dir.join("system.wav")),
+                mixed_path: dir.join("mixed.wav"),
+            };
+            let mut rec = build_record(dir, &now_iso, &artifacts, &cfg, RecordingStatus::Failed);
+            rec.error_message = Some("Interrupted recording recovered; ready to transcribe".into());
+            save_record(store.as_ref(), &rec);
+        }
         Self {
             session: RecordingSession::new(),
             mode: CaptureMode::from_settings(settings),
@@ -58,10 +84,12 @@ impl RecordingService {
             segments: Vec::new(),
             segment_index: 0,
             jobs: BackgroundJobs::default(),
-            transcribe_cfg: TranscribeJobConfig::from_settings(settings),
+            transcribe_cfg: cfg,
             transcribe_progress: Arc::new(AtomicU8::new(0)),
             live_worker: None,
             current_segment_mixed: None,
+            store,
+            current_record: None,
             engine: Arc::new(WhisperCliEngine),
             last_artifacts: None,
             last_exports: Vec::new(),
@@ -83,11 +111,17 @@ impl RecordingService {
             transcribe_progress: Arc::new(AtomicU8::new(0)),
             live_worker: None,
             current_segment_mixed: None,
+            store: None,
+            current_record: None,
             engine: Arc::new(WhisperCliEngine),
             last_artifacts: None,
             last_exports: Vec::new(),
             warning: None,
         }
+    }
+
+    pub fn store(&self) -> Option<&RecordingStore> {
+        self.store.as_ref()
     }
 
     pub fn set_engine(&mut self, engine: Arc<dyn TranscriptionEngine>) {
@@ -203,6 +237,30 @@ impl RecordingService {
         Ok(())
     }
 
+    pub fn retry_history_record(&mut self, record: RecordingRecord) -> Result<(), TransitionError> {
+        let Some(mixed_path) = record.mixed_path.clone() else {
+            return Ok(());
+        };
+        if !mixed_path.exists() {
+            self.session.fail("mixed audio file missing for retry");
+            return Ok(());
+        }
+        let artifacts = CaptureArtifacts {
+            mic_path: record.mic_path.clone(),
+            system_path: record.system_path.clone(),
+            mixed_path,
+        };
+        self.session_dir = Some(record.session_dir.clone());
+        self.started_at_iso = Some(record.started_at.clone());
+        self.last_artifacts = Some(artifacts.clone());
+        self.current_record = Some(record);
+        self.session.begin_initializing()?;
+        self.session.mark_recording(Instant::now())?;
+        self.session.begin_finalizing(Instant::now())?;
+        self.session.begin_transcribing()?;
+        self.spawn_transcription(artifacts);
+        Ok(())
+    }
     pub fn retry_transcription(&mut self) -> Result<(), TransitionError> {
         let Some(artifacts) = self.last_artifacts.clone() else {
             return Ok(());
@@ -286,6 +344,21 @@ impl RecordingService {
                 if warn.is_some() {
                     self.warning = warn;
                 }
+                if let Some(dir) = &self.session_dir {
+                    let started_at = self
+                        .started_at_iso
+                        .clone()
+                        .unwrap_or_else(|| format_iso8601_utc(SystemTime::now()));
+                    let rec = build_record(
+                        dir,
+                        &started_at,
+                        &artifacts,
+                        &self.transcribe_cfg,
+                        RecordingStatus::Transcribing,
+                    );
+                    save_record(self.store.as_ref(), &rec);
+                    self.current_record = Some(rec);
+                }
                 if self.session.begin_transcribing().is_ok() {
                     self.spawn_transcription(artifacts);
                 }
@@ -297,10 +370,20 @@ impl RecordingService {
     fn handle_transcribe_result(&mut self, result: TranscribeResult) {
         match result {
             Ok(exports) => {
-                self.last_exports = exports;
+                self.last_exports = exports.clone();
+                if let Some(rec) = self.current_record.as_mut() {
+                    complete_and_apply_retention(self.store.as_ref(), rec, exports);
+                }
                 let _ = self.session.mark_completed();
             }
-            Err(err) => self.session.fail(err),
+            Err(err) => {
+                if let Some(rec) = self.current_record.as_mut() {
+                    rec.status = RecordingStatus::Failed;
+                    rec.error_message = Some(err.clone());
+                    save_record(self.store.as_ref(), rec);
+                }
+                self.session.fail(err);
+            }
         }
     }
 

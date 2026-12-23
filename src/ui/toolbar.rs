@@ -14,6 +14,7 @@ use crate::core::lifecycle::RecordingState;
 use crate::services::recording_service::RecordingService;
 use crate::storage::settings::AppSettings;
 use crate::ui::components::icons;
+use crate::ui::history::open_history_window;
 use crate::ui::settings::open_settings_window;
 use crate::ui::theme::ThemeManager;
 use crate::ui::tray;
@@ -117,6 +118,9 @@ pub fn build_toolbar_window(
     meters_box.append(&sys_row);
     root.append(&meters_box);
 
+    let history_btn = icons::icon_button("history", "Recording history", is_dark);
+    root.append(&history_btn);
+
     let settings_btn = icons::icon_button("settings", "Settings", is_dark);
     root.append(&settings_btn);
 
@@ -128,6 +132,7 @@ pub fn build_toolbar_window(
         let mic_icon = mic_icon.clone();
         let sys_icon = sys_icon.clone();
         let retry_btn = retry_btn.clone();
+        let history_btn = history_btn.clone();
         let settings_btn = settings_btn.clone();
         let minimize_btn = minimize_btn.clone();
         theme_manager.borrow_mut().connect_changed(move |dark| {
@@ -140,6 +145,12 @@ pub fn build_toolbar_window(
                 .and_then(|w| w.downcast::<gtk4::Image>().ok())
             {
                 icons::set_action_icon(&img, "rotate-cw", color);
+            }
+            if let Some(img) = history_btn
+                .child()
+                .and_then(|w| w.downcast::<gtk4::Image>().ok())
+            {
+                icons::set_action_icon(&img, "history", color);
             }
             if let Some(img) = settings_btn
                 .child()
@@ -226,6 +237,17 @@ pub fn build_toolbar_window(
         window.connect_close_request(move |_| {
             win_ref.set_visible(false);
             glib::Propagation::Stop
+        });
+    }
+
+    // Wire History button
+    {
+        let parent = window.clone();
+        let service = Rc::clone(&service);
+        let theme_manager = Rc::clone(&theme_manager);
+        history_btn.connect_clicked(move |_| {
+            let dark = theme_manager.borrow().is_dark();
+            open_history_window(&parent, Rc::clone(&service), dark);
         });
     }
 
