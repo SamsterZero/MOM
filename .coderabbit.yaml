@@ -1,0 +1,55 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+language: en-US
+
+reviews:
+  profile: assertive
+  request_changes_workflow: true
+  high_level_summary: true
+  review_status: true
+  collapse_walkthrough: false
+
+  path_instructions:
+    - path: "src/audio/**"
+      instructions: |
+        Review audio capture, synchronization, buffering, and device lifecycle.
+        Check microphone and system audio independence.
+        Ensure capture failures never destroy already-recorded audio.
+        Check resource cleanup and thread safety.
+
+    - path: "src/transcription/**"
+      instructions: |
+        Review Whisper integration, model validation, chunk processing,
+        timestamps, language detection, and transcription error handling.
+        Ensure transcription failures preserve recordings for retry.
+
+    - path: "src/services/**"
+      instructions: |
+        Review recording lifecycle, background workers, shutdown behavior,
+        crash recovery, finalization, and retention policies.
+        Pay particular attention to data loss, race conditions,
+        detached workers, deadlocks, and incomplete cleanup.
+
+    - path: "src/storage/**"
+      instructions: |
+        Review settings persistence, configuration validation,
+        migrations, and safe handling of user data.
+
+    - path: "src/ui/**"
+      instructions: |
+        Check GTK main-thread safety, responsiveness, signal handling,
+        and proper lifecycle management.
+        Ensure blocking audio or transcription operations never block GTK.
+
+    - path: "tests/**"
+      instructions: |
+        Check regression coverage, failure scenarios, resource cleanup,
+        and test isolation. Prefer tests for real failure paths.
+
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_incremental_review: true
+
+chat:
+  auto_reply: true
