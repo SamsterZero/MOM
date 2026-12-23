@@ -40,12 +40,7 @@ fn recording_service_pause_resume_and_finalize_produces_three_wavs() {
 
     let artifacts = svc.last_artifacts().expect("artifacts should be present");
     assert!(artifacts.mic_path.as_ref().is_some_and(|p| p.exists()));
-    assert!(
-        artifacts
-            .system_path
-            .as_ref()
-            .is_some_and(|p| p.exists())
-    );
+    assert!(artifacts.system_path.as_ref().is_some_and(|p| p.exists()));
     assert!(artifacts.mixed_path.exists());
 
     let mixed = inspect_wav(&artifacts.mixed_path).unwrap();
@@ -99,7 +94,10 @@ fn recording_service_stop_transcribes_and_exports_all_formats() {
         thread::sleep(Duration::from_millis(50));
     }
 
-    assert_eq!(svc.snapshot(Instant::now()).state, RecordingState::Completed);
+    assert_eq!(
+        svc.snapshot(Instant::now()).state,
+        RecordingState::Completed
+    );
     let artifacts = svc.last_artifacts().expect("audio must be preserved");
     assert!(artifacts.mixed_path.exists());
     assert_eq!(svc.last_exports().len(), 4);

@@ -1,40 +1,17 @@
-
 # Rust build artifacts
 /target/
 
-# Local recordings and generated transcripts
+# MOM runtime capture, recording, and model directories
 /mom_capture/
-*.wav
-*.mp3
-*.flac
-*.ogg
-*.m4a
-*.aac
-*.opus
-
-# Generated transcription output
-*.srt
-*.vtt
-*.transcript.json
-*.transcript.md
-*.transcript.txt
-
-# Whisper models (large binary files)
-*.bin
-*.gguf
-*.pt
-*.onnx
-
-# Runtime data
-*.sqlite
-*.sqlite3
-*.db
-*.db-wal
-*.db-shm
-
-# Logs
-*.log
+/mom_test_capture/
+/recordings/
+/models/
 /logs/
+
+# Logs and temporary partial files
+*.log
+*.tmp
+*.part
 
 # Local configuration and secrets
 .env

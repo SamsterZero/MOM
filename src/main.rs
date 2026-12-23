@@ -28,13 +28,21 @@ fn print_verification(report: &CaptureVerification) {
     if let Some(mic) = &report.mic {
         println!(
             "  mic.wav:    {} Hz, {} ch, {}-bit, {:.3}s ({} bytes)",
-            mic.sample_rate, mic.channels, mic.bits_per_sample, mic.duration_seconds, mic.data_bytes
+            mic.sample_rate,
+            mic.channels,
+            mic.bits_per_sample,
+            mic.duration_seconds,
+            mic.data_bytes
         );
     }
     if let Some(sys) = &report.system {
         println!(
             "  system.wav: {} Hz, {} ch, {}-bit, {:.3}s ({} bytes)",
-            sys.sample_rate, sys.channels, sys.bits_per_sample, sys.duration_seconds, sys.data_bytes
+            sys.sample_rate,
+            sys.channels,
+            sys.bits_per_sample,
+            sys.duration_seconds,
+            sys.data_bytes
         );
     }
     println!(

@@ -1,10 +1,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::audio::capture::{ActiveCapture, CaptureArtifacts, verify_artifacts};
+use crate::audio::capture::{
+    ActiveCapture, CaptureArtifacts, CaptureVerification, verify_artifacts,
+};
 use crate::audio::devices::default_monitor_source;
 use crate::audio::wav::{concatenate_wavs, inspect_wav};
 use crate::core::lifecycle::RecordingState;
+use crate::core::logging;
 use crate::export::export_all;
 
 pub fn state_status_label(state: &RecordingState, progress_pct: u8) -> String {
@@ -75,15 +78,43 @@ pub const MAX_DRIFT_WARN_SECONDS: f64 = 0.25;
 
 pub fn finalize_segments(
     active: Option<ActiveCapture>,
-    mut segments: Vec<CaptureArtifacts>,
+    segments: Vec<CaptureArtifacts>,
     dir: &Path,
 ) -> Result<(CaptureArtifacts, Option<String>), String> {
+    finalize_segments_with(
+        active,
+        segments,
+        dir,
+        |artifacts| verify_artifacts(artifacts).map_err(|e| e.to_string()),
+        |path| fs::remove_file(path).map_err(|e| e.to_string()),
+    )
+}
+
+/// Finalizes segments into `mic.wav`, `system.wav`, and `mixed.wav`, verifying the
+/// merged outputs *before* deleting any source segments.
+pub fn finalize_segments_with<V, R>(
+    active: Option<ActiveCapture>,
+    mut segments: Vec<CaptureArtifacts>,
+    dir: &Path,
+    verifier: V,
+    mut remover: R,
+) -> Result<(CaptureArtifacts, Option<String>), String>
+where
+    V: FnOnce(&CaptureArtifacts) -> Result<CaptureVerification, String>,
+    R: FnMut(&Path) -> Result<(), String>,
+{
     if let Some(cap) = active {
         let last = cap.stop_cleanly().map_err(|e| e.to_string())?;
         segments.push(last);
     }
     if segments.is_empty() {
         return Err("no audio segments were captured".to_string());
+    }
+    if dir.join("mixed.wav").exists() {
+        return Err(format!(
+            "finalized recording already exists in {}; preserving existing files and segments",
+            dir.display()
+        ));
     }
 
     let has_mic = segments.iter().all(|s| s.mic_path.is_some());
@@ -111,30 +142,47 @@ pub fn finalize_segments(
     let mix_refs: Vec<&Path> = segments.iter().map(|s| s.mixed_path.as_path()).collect();
     concatenate_wavs(&mix_refs, &final_artifacts.mixed_path).map_err(|e| e.to_string())?;
 
-    for seg in &segments {
-        if let Some(mic) = &seg.mic_path {
-            let _ = fs::remove_file(mic);
-        }
-        if let Some(sys) = &seg.system_path {
-            let _ = fs::remove_file(sys);
-        }
-        let _ = fs::remove_file(&seg.mixed_path);
-    }
+    // Verify merged artifacts before deleting any source segments.
+    let report = verifier(&final_artifacts)?;
 
-    let report = verify_artifacts(&final_artifacts).map_err(|e| e.to_string())?;
-    let mut drift_warning = None;
+    let mut warnings = Vec::new();
     if let Some(src_drift) = report.source_drift_seconds
         && src_drift > MAX_DRIFT_WARN_SECONDS
     {
-        drift_warning = Some(format!("source sync drift {src_drift:.2}s"));
+        warnings.push(format!("source sync drift {src_drift:.2}s"));
     } else if report.mixed_drift_seconds > MAX_DRIFT_WARN_SECONDS {
-        drift_warning = Some(format!(
+        warnings.push(format!(
             "mixed sync drift {:.2}s",
             report.mixed_drift_seconds
         ));
     }
 
-    Ok((final_artifacts, drift_warning))
+    // Only delete source segments after verification succeeds; report partial cleanup as warnings.
+    let mut cleanup_failures = 0usize;
+    for seg in &segments {
+        for path in seg
+            .mic_path
+            .iter()
+            .chain(seg.system_path.iter())
+            .chain(std::iter::once(&seg.mixed_path))
+        {
+            if let Err(err) = remover(path) {
+                cleanup_failures += 1;
+                logging::warn(&format!(
+                    "failed to remove temporary segment {}: {err}",
+                    path.display()
+                ));
+            }
+        }
+    }
+    if cleanup_failures > 0 {
+        warnings.push(format!(
+            "{cleanup_failures} temporary segment file(s) could not be removed"
+        ));
+    }
+
+    let warning = (!warnings.is_empty()).then(|| warnings.join("; "));
+    Ok((final_artifacts, warning))
 }
 
 pub fn transcribe_and_export(
