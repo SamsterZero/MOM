@@ -89,7 +89,11 @@ pub fn discover_models(model_dir: &Path) -> Vec<ModelInfo> {
 }
 
 /// Imports a local `.bin` model file into `model_dir` after validating its GGML header.
-pub fn import_model_file(src: &Path, model_dir: &Path, model_name: &str) -> Result<PathBuf, String> {
+pub fn import_model_file(
+    src: &Path,
+    model_dir: &Path,
+    model_name: &str,
+) -> Result<PathBuf, String> {
     match validate_ggml_model(src) {
         ModelValidation::Valid => {}
         ModelValidation::Missing => {
@@ -129,7 +133,9 @@ pub fn download_model(model_dir: &Path, model_name: &str) -> Result<PathBuf, Str
 
     if let ModelValidation::InvalidFormat(reason) = validate_ggml_model(&tmp) {
         let _ = fs::remove_file(&tmp);
-        return Err(format!("downloaded file is not a valid GGML model ({reason})"));
+        return Err(format!(
+            "downloaded file is not a valid GGML model ({reason})"
+        ));
     }
 
     fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;

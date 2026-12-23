@@ -251,12 +251,7 @@ mod tests {
             run_capture(&cfg, None).expect("synthetic capture should succeed");
 
         assert!(artifacts.mic_path.as_ref().is_some_and(|p| p.exists()));
-        assert!(
-            artifacts
-                .system_path
-                .as_ref()
-                .is_some_and(|p| p.exists())
-        );
+        assert!(artifacts.system_path.as_ref().is_some_and(|p| p.exists()));
         assert!(artifacts.mixed_path.exists());
 
         let mic = report.mic.expect("mic track should exist");

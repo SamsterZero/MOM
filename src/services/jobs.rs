@@ -94,6 +94,7 @@ fn panic_message(payload: Box<dyn Any + Send>) -> String {
     }
 }
 
+/// Coordinates background finalization and transcription worker threads.
 #[derive(Default)]
 pub struct BackgroundJobs {
     finalize: JobSlot<(CaptureArtifacts, Option<String>)>,
