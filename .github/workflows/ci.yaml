@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    name: Format, Clippy, Test & Build
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:45
+
+    steps:
+      - name: Install system dependencies
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            git \
+            tar \
+            gcc \
+            pkgconf-pkg-config \
+            gtk4-devel \
+            glib2-devel \
+            gstreamer1 \
+            gstreamer1-plugins-base \
+            gstreamer1-plugins-good \
+            rust \
+            cargo \
+            clippy \
+            rustfmt
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-fedora45-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-fedora45-cargo-
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Run clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run tests
+        run: cargo test
+
+      - name: Build binary
+        run: cargo build
