@@ -68,23 +68,81 @@ pub fn complete_and_apply_retention(
     record: &mut RecordingRecord,
     exports: Vec<std::path::PathBuf>,
 ) -> Result<Option<String>, String> {
+    complete_and_apply_retention_with(record, exports, |rec| save_record(store, rec))
+}
+
+/// Testable implementation of two-phase retention persistence.
+pub fn complete_and_apply_retention_with<F>(
+    record: &mut RecordingRecord,
+    exports: Vec<std::path::PathBuf>,
+    mut save_fn: F,
+) -> Result<Option<String>, String>
+where
+    F: FnMut(&RecordingRecord) -> Result<(), String>,
+{
     record.status = RecordingStatus::Completed;
     record.error_message = None;
     record.export_paths = exports;
 
     // Require durable persistence of Completed state before deleting any files.
-    save_record(store, record)?;
+    save_fn(record)?;
 
     let mut warnings = Vec::new();
     if let Err(err) = apply_retention_policy(record) {
         warnings.push(err);
     }
 
-    if let Err(err) = save_record(store, record) {
+    if let Err(err) = save_fn(record) {
         warnings.push(format!("failed to update record after retention: {err}"));
     }
 
     Ok((!warnings.is_empty()).then(|| warnings.join("; ")))
+}
+
+fn reconcile_paths_with_fs(rec: &mut RecordingRecord) {
+    if rec.mic_path.as_ref().is_some_and(|p| !p.exists()) {
+        rec.mic_path = None;
+    }
+    if rec.system_path.as_ref().is_some_and(|p| !p.exists()) {
+        rec.system_path = None;
+    }
+    if rec.mixed_path.as_ref().is_some_and(|p| !p.exists()) {
+        rec.mixed_path = None;
+    }
+    rec.export_paths.retain(|p| p.exists());
+}
+
+/// Reconciles all interrupted (`recording`/`transcribing`) and pending-retention
+/// (`completed` with `retention_applied = false`) records in `store`.
+pub fn reconcile_store_records(store: &RecordingStore) -> Result<usize, String> {
+    let pending = store.list_requiring_recovery()?;
+    let mut reconciled = 0usize;
+
+    for mut rec in pending {
+        match rec.status {
+            RecordingStatus::Recording | RecordingStatus::Transcribing => {
+                let phase = rec.status.as_str();
+                reconcile_paths_with_fs(&mut rec);
+                rec.status = RecordingStatus::Failed;
+                rec.error_message = Some(if rec.mixed_path.is_some() {
+                    format!("Interrupted during {phase}; ready to retry")
+                } else {
+                    format!("Interrupted during {phase}; mixed audio missing — cannot retry")
+                });
+                store.upsert(&rec)?;
+                reconciled += 1;
+            }
+            RecordingStatus::Completed if !rec.retention_applied => {
+                reconcile_paths_with_fs(&mut rec);
+                let _ = apply_retention_policy(&mut rec);
+                store.upsert(&rec)?;
+                reconciled += 1;
+            }
+            _ => {}
+        }
+    }
+
+    Ok(reconciled)
 }
 
 #[cfg(test)]

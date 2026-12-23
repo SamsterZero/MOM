@@ -189,6 +189,30 @@ impl RecordingStore {
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())
     }
+
+    /// Returns all records that were interrupted (`recording` / `transcribing`) or have
+    /// pending retention cleanup (`completed` with `retention_applied = 0`), regardless of age.
+    pub fn list_requiring_recovery(&self) -> Result<Vec<RecordingRecord>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, title, started_at, duration_seconds, status, error_message,
+                        session_dir, mic_path, system_path, mixed_path, export_paths_json,
+                        retention_policy, retention_applied, retention_summary, settings_snapshot_json
+                 FROM recordings
+                 WHERE status IN ('recording', 'transcribing')
+                    OR (status = 'completed' AND retention_applied = 0)
+                 ORDER BY started_at DESC",
+            )
+            .map_err(|e| e.to_string())?;
+
+        let rows = stmt
+            .query_map([], row_to_record)
+            .map_err(|e| e.to_string())?;
+
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())
+    }
 }
 
 fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<RecordingRecord> {

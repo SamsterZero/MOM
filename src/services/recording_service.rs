@@ -12,7 +12,9 @@ use crate::services::capture_mode::CaptureMode;
 use crate::services::finalize::{
     TranscribeJobConfig, finalize_segments, state_status_label, transcribe_and_export_with_progress,
 };
-use crate::services::history::{build_record, complete_and_apply_retention, save_record};
+use crate::services::history::{
+    build_record, complete_and_apply_retention, reconcile_store_records, save_record,
+};
 use crate::services::jobs::{BackgroundJobs, FinalizeResult, TranscribeResult};
 use crate::services::recovery::recover_orphaned_sessions;
 use crate::storage::database::{RecordingRecord, RecordingStatus, RecordingStore};
@@ -78,16 +80,9 @@ impl RecordingService {
             let _ = save_record(store.as_ref(), &rec);
         }
         if let Some(db) = store.as_ref()
-            && let Ok(rows) = db.list_recent(100)
+            && let Err(err) = reconcile_store_records(db)
         {
-            for mut rec in rows {
-                if rec.status == RecordingStatus::Transcribing {
-                    rec.status = RecordingStatus::Failed;
-                    rec.error_message =
-                        Some("Interrupted during transcription; ready to retry".into());
-                    let _ = save_record(Some(db), &rec);
-                }
-            }
+            logging::warn(&format!("startup history reconciliation warning: {err}"));
         }
         Self {
             session: RecordingSession::new(),
