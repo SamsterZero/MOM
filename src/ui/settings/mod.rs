@@ -215,7 +215,11 @@ pub fn open_settings_window(
     add_row(&grid, row, "Theme", &theme_dropdown);
     row += 1;
 
-    // 13. Always on top toggle (KDE Wayland KWin rule)
+    // 13. Show audio meters & Always on top toggles
+    let meters_switch = build_switch(current.show_audio_meters);
+    add_row(&grid, row, "Show audio meters", &meters_switch);
+    row += 1;
+
     let on_top_switch = build_switch(current.always_on_top);
     add_row(&grid, row, "Always on top", &on_top_switch);
     row += 1;
@@ -285,6 +289,7 @@ pub fn open_settings_window(
         live_switch,
         retention_dropdown,
         theme_dropdown,
+        meters_switch,
         on_top_switch,
     };
 

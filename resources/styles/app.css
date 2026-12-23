@@ -11,8 +11,27 @@ window.mom-toolbar {
     padding: 0 2px;
 }
 
+button.mom-transport-btn {
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+    border-radius: 999px;
+}
+
+button.mom-icon-btn {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: 999px;
+}
+
+button.mom-recording-active {
+    box-shadow: inset 0 0 0 1px alpha(#ffffff, 0.35);
+}
+
 .mom-timer {
     font-family: monospace;
+    font-variant-numeric: tabular-nums;
     font-weight: 700;
     font-size: 14px;
     min-width: 52px;
@@ -47,16 +66,20 @@ window.mom-toolbar {
 }
 
 .mom-meter-icon {
-    opacity: 0.8;
+    opacity: 0.85;
+}
+
+.mom-meter-disabled {
+    opacity: 0.35;
 }
 
 progressbar.mom-meter trough {
-    min-height: 5px;
-    min-width: 44px;
+    min-height: 6px;
+    min-width: 48px;
     border-radius: 3px;
 }
 
 progressbar.mom-meter progress {
-    min-height: 5px;
+    min-height: 6px;
     border-radius: 3px;
 }

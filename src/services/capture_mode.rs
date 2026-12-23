@@ -54,14 +54,31 @@ impl CaptureMode {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let short_id = format!("{:04x}", ts & 0xffff);
-        match self {
+        let base_dir = match self {
             Self::LivePipeWire {
                 output_root,
                 filename_template,
                 ..
             } => output_root.join(format_filename_template(filename_template, now, &short_id)),
             Self::Synthetic { output_root } => output_root.join(format!("synth_{ts}")),
+        };
+
+        // Ensure a unique directory even if a previous recording's mixed.wav was removed by retention.
+        if !base_dir.exists() {
+            return base_dir;
         }
+        let parent = base_dir.parent().unwrap_or_else(|| Path::new("."));
+        let stem = base_dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| format!("recording_{ts}"));
+        for suffix in 1..10_000u32 {
+            let candidate = parent.join(format!("{stem}-{suffix}"));
+            if !candidate.exists() {
+                return candidate;
+            }
+        }
+        base_dir
     }
 
     pub fn spawn_segment(&self, dir: &Path, segment_index: usize) -> Result<ActiveCapture, String> {

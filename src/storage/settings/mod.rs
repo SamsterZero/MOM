@@ -74,6 +74,7 @@ pub struct AppSettings {
     pub retention_policy: RetentionPolicy,
     pub theme: ThemePreference,
     pub toolbar_compact: bool,
+    pub show_audio_meters: bool,
     pub always_on_top: bool,
 }
 
@@ -95,6 +96,7 @@ impl Default for AppSettings {
             retention_policy: RetentionPolicy::KeepAll,
             theme: ThemePreference::System,
             toolbar_compact: true,
+            show_audio_meters: true,
             always_on_top: true,
         }
     }

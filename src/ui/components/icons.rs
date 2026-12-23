@@ -59,7 +59,9 @@ pub fn set_action_icon(image: &Image, name: &str, color: &str) {
 
 pub fn icon_button(name: &str, tooltip: &str, is_dark: bool) -> Button {
     let btn = Button::new();
+    btn.add_css_class("mom-icon-btn");
     btn.set_child(Some(&action(name, is_dark)));
     btn.set_tooltip_text(Some(tooltip));
+    btn.update_property(&[gtk4::accessible::Property::Label(tooltip)]);
     btn
 }
