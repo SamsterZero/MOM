@@ -1,0 +1,62 @@
+window.mom-toolbar {
+    border-radius: 12px;
+}
+
+.mom-toolbar-box {
+    padding: 8px 12px;
+}
+
+.mom-grip {
+    opacity: 0.6;
+    padding: 0 2px;
+}
+
+.mom-timer {
+    font-family: monospace;
+    font-weight: 700;
+    font-size: 14px;
+    min-width: 52px;
+}
+
+.mom-status {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background-color: alpha(currentColor, 0.10);
+}
+
+.mom-status-recording {
+    color: #e01b24;
+    background-color: alpha(#e01b24, 0.14);
+}
+
+.mom-status-paused {
+    color: #e5a50a;
+    background-color: alpha(#e5a50a, 0.16);
+}
+
+.mom-status-completed {
+    color: #2ec27e;
+    background-color: alpha(#2ec27e, 0.16);
+}
+
+.mom-status-error {
+    color: #e01b24;
+    background-color: alpha(#e01b24, 0.16);
+}
+
+.mom-meter-icon {
+    opacity: 0.8;
+}
+
+progressbar.mom-meter trough {
+    min-height: 5px;
+    min-width: 44px;
+    border-radius: 3px;
+}
+
+progressbar.mom-meter progress {
+    min-height: 5px;
+    border-radius: 3px;
+}

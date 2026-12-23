@@ -1,0 +1,54 @@
+
+# Rust build artifacts
+/target/
+
+# Local recordings and generated transcripts
+/mom_capture/
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+*.aac
+*.opus
+
+# Generated transcription output
+*.srt
+*.vtt
+*.transcript.json
+*.transcript.md
+*.transcript.txt
+
+# Whisper models (large binary files)
+*.bin
+*.gguf
+*.pt
+*.onnx
+
+# Runtime data
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+
+# Logs
+*.log
+/logs/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+/config.local.toml
+
+# IDE/editor files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db

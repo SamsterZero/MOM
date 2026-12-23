@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MomTranscriptExport",
+  "type": "object",
+  "required": ["schema_version", "recording", "transcript"],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "recording": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "started_at",
+        "duration_seconds",
+        "language",
+        "audio_sources",
+        "transcription_engine",
+        "model"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string" },
+        "started_at": { "type": "string" },
+        "duration_seconds": { "type": "number", "minimum": 0 },
+        "language": { "type": "string" },
+        "audio_sources": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["microphone", "system", "mixed"] }
+        },
+        "transcription_engine": { "type": "string" },
+        "model": { "type": "string" }
+      }
+    },
+    "transcript": {
+      "type": "object",
+      "required": ["status", "segments"],
+      "properties": {
+        "status": { "type": "string", "enum": ["provisional", "final"] },
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "start_seconds",
+              "end_seconds",
+              "text",
+              "language",
+              "source",
+              "provisional"
+            ],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "start_seconds": { "type": "number", "minimum": 0 },
+              "end_seconds": { "type": "number", "minimum": 0 },
+              "text": { "type": "string" },
+              "language": { "type": "string" },
+              "confidence": { "type": ["number", "null"] },
+              "source": { "type": "string", "enum": ["mixed", "microphone", "system"] },
+              "provisional": { "type": "boolean" },
+              "speaker_id": { "type": ["string", "null"] }
+            }
+          }
+        }
+      }
+    }
+  }
+}

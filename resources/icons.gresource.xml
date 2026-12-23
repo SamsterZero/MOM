@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+    <gresource prefix="/io/github/mom/WhisperBar/icons">
+        <file alias="scalable/actions/grip-vertical-symbolic.svg">icons/grip-vertical.svg</file>
+        <file alias="scalable/actions/mic-symbolic.svg">icons/mic.svg</file>
+        <file alias="scalable/actions/volume-2-symbolic.svg">icons/volume-2.svg</file>
+        <file alias="scalable/actions/circle-dot-symbolic.svg">icons/circle-dot.svg</file>
+        <file alias="scalable/actions/pause-symbolic.svg">icons/pause.svg</file>
+        <file alias="scalable/actions/play-symbolic.svg">icons/play.svg</file>
+        <file alias="scalable/actions/square-symbolic.svg">icons/square.svg</file>
+        <file alias="scalable/actions/settings-symbolic.svg">icons/settings.svg</file>
+        <file alias="scalable/actions/x-symbolic.svg">icons/x.svg</file>
+        <file alias="scalable/actions/minus-symbolic.svg">icons/minus.svg</file>
+        <file alias="scalable/actions/rotate-cw-symbolic.svg">icons/rotate-cw.svg</file>
+        <file alias="scalable/actions/folder-symbolic.svg">icons/folder.svg</file>
+    </gresource>
+</gresources>

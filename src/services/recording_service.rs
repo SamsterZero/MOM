@@ -1,0 +1,372 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::{Instant, SystemTime};
+
+use crate::app::ServiceSnapshot;
+use crate::audio::capture::{ActiveCapture, CaptureArtifacts};
+use crate::core::lifecycle::{RecordingSession, RecordingState, TransitionError};
+use crate::core::logging;
+use crate::core::time::format_iso8601_utc;
+use crate::services::capture_mode::CaptureMode;
+use crate::services::finalize::{
+    TranscribeJobConfig, finalize_segments, state_status_label, transcribe_and_export_with_progress,
+};
+use crate::services::jobs::{BackgroundJobs, FinalizeResult, TranscribeResult};
+use crate::services::recovery::recover_orphaned_sessions;
+use crate::storage::settings::AppSettings;
+use crate::transcription::engine::{TranscriptionEngine, TranscriptionOptions};
+use crate::transcription::models::resolve_model_path;
+use crate::transcription::whisper::WhisperCliEngine;
+use crate::transcription::worker::LiveTranscriptionWorker;
+
+/// Recording orchestration service coordinating lifecycle, multi-segment
+/// GStreamer capture (gapless pause/resume), WAV finalization, recovery, and transcription.
+pub struct RecordingService {
+    session: RecordingSession,
+    mode: CaptureMode,
+    session_dir: Option<PathBuf>,
+    started_at_iso: Option<String>,
+    active_capture: Option<ActiveCapture>,
+    segments: Vec<CaptureArtifacts>,
+    segment_index: usize,
+    jobs: BackgroundJobs,
+    transcribe_cfg: TranscribeJobConfig,
+    transcribe_progress: Arc<AtomicU8>,
+    live_worker: Option<LiveTranscriptionWorker>,
+    current_segment_mixed: Option<PathBuf>,
+    engine: Arc<dyn TranscriptionEngine>,
+    last_artifacts: Option<CaptureArtifacts>,
+    last_exports: Vec<PathBuf>,
+    warning: Option<String>,
+}
+
+impl RecordingService {
+    pub fn from_settings(settings: &AppSettings) -> Self {
+        let recovered = recover_orphaned_sessions(&settings.output_dir);
+        let warning = (!recovered.is_empty()).then(|| {
+            let msg = format!("Recovered {} interrupted recording(s)", recovered.len());
+            logging::warn(&msg);
+            msg
+        });
+        Self {
+            session: RecordingSession::new(),
+            mode: CaptureMode::from_settings(settings),
+            session_dir: None,
+            started_at_iso: None,
+            active_capture: None,
+            segments: Vec::new(),
+            segment_index: 0,
+            jobs: BackgroundJobs::default(),
+            transcribe_cfg: TranscribeJobConfig::from_settings(settings),
+            transcribe_progress: Arc::new(AtomicU8::new(0)),
+            live_worker: None,
+            current_segment_mixed: None,
+            engine: Arc::new(WhisperCliEngine),
+            last_artifacts: None,
+            last_exports: Vec::new(),
+            warning,
+        }
+    }
+
+    pub fn new_synthetic(output_root: PathBuf) -> Self {
+        Self {
+            session: RecordingSession::new(),
+            mode: CaptureMode::Synthetic { output_root },
+            session_dir: None,
+            started_at_iso: None,
+            active_capture: None,
+            segments: Vec::new(),
+            segment_index: 0,
+            jobs: BackgroundJobs::default(),
+            transcribe_cfg: TranscribeJobConfig::from_settings(&AppSettings::default()),
+            transcribe_progress: Arc::new(AtomicU8::new(0)),
+            live_worker: None,
+            current_segment_mixed: None,
+            engine: Arc::new(WhisperCliEngine),
+            last_artifacts: None,
+            last_exports: Vec::new(),
+            warning: None,
+        }
+    }
+
+    pub fn set_engine(&mut self, engine: Arc<dyn TranscriptionEngine>) {
+        self.engine = engine;
+    }
+
+    pub fn update_settings(&mut self, settings: &AppSettings) {
+        self.mode.update_from_settings(settings);
+        self.transcribe_cfg = TranscribeJobConfig::from_settings(settings);
+    }
+
+    pub fn last_artifacts(&self) -> Option<&CaptureArtifacts> {
+        self.last_artifacts.as_ref()
+    }
+
+    pub fn last_exports(&self) -> &[PathBuf] {
+        &self.last_exports
+    }
+
+    pub fn start(&mut self, now: Instant) -> Result<(), TransitionError> {
+        self.session.begin_initializing()?;
+        self.segments.clear();
+        self.segment_index = 0;
+        self.warning = None;
+        self.last_artifacts = None;
+        self.last_exports.clear();
+        self.transcribe_progress.store(0, Ordering::Relaxed);
+        self.started_at_iso = Some(format_iso8601_utc(SystemTime::now()));
+
+        let dir = self.mode.allocate_session_dir();
+        self.session_dir = Some(dir.clone());
+        if let Some(worker) = self.live_worker.take() {
+            worker.stop();
+        }
+        if self.transcribe_cfg.live_transcription {
+            let opts = TranscriptionOptions {
+                model_path: resolve_model_path(
+                    &self.transcribe_cfg.model_dir,
+                    &self.transcribe_cfg.model_name,
+                ),
+                model_name: self.transcribe_cfg.model_name.clone(),
+                language: self.transcribe_cfg.language.clone(),
+                backend: self.transcribe_cfg.backend,
+                whisper_cli_path: self.transcribe_cfg.whisper_cli_path.clone(),
+            };
+            self.live_worker = Some(LiveTranscriptionWorker::start(
+                Arc::clone(&self.engine),
+                opts,
+                dir.clone(),
+            ));
+        }
+
+        let idx = self.segment_index;
+        self.segment_index += 1;
+        match self.mode.spawn_segment(&dir, idx) {
+            Ok(cap) => {
+                self.current_segment_mixed = Some(dir.join(format!("seg_{idx:03}_mixed.wav")));
+                self.active_capture = Some(cap);
+                self.session.mark_recording(now)?;
+            }
+            Err(err) => self.session.fail(err),
+        }
+        Ok(())
+    }
+
+    pub fn pause(&mut self, now: Instant) -> Result<(), TransitionError> {
+        self.session.pause(now)?;
+        if let Some(cap) = self.active_capture.take() {
+            match cap.stop_cleanly() {
+                Ok(artifacts) => self.segments.push(artifacts),
+                Err(err) => self.session.fail(format!("pause failed: {err}")),
+            }
+        }
+        Ok(())
+    }
+
+    pub fn resume(&mut self, now: Instant) -> Result<(), TransitionError> {
+        self.session.resume(now)?;
+        let Some(dir) = self.session_dir.clone() else {
+            self.session.fail("missing session directory on resume");
+            return Ok(());
+        };
+        let idx = self.segment_index;
+        self.segment_index += 1;
+        if let Some(w) = self.live_worker.as_mut() {
+            w.reset_segment_cursor();
+        }
+        match self.mode.spawn_segment(&dir, idx) {
+            Ok(cap) => {
+                self.current_segment_mixed = Some(dir.join(format!("seg_{idx:03}_mixed.wav")));
+                self.active_capture = Some(cap);
+            }
+            Err(err) => self.session.fail(format!("resume failed: {err}")),
+        }
+        Ok(())
+    }
+
+    pub fn stop(&mut self, now: Instant) -> Result<(), TransitionError> {
+        self.session.begin_finalizing(now)?;
+        self.current_segment_mixed = None;
+        if let Some(worker) = self.live_worker.take() {
+            worker.stop();
+        }
+        let active = self.active_capture.take();
+        let segments = std::mem::take(&mut self.segments);
+        let Some(dir) = self.session_dir.clone() else {
+            self.session.fail("missing session directory");
+            return Ok(());
+        };
+
+        self.jobs
+            .spawn_finalize(move || finalize_segments(active, segments, &dir));
+        Ok(())
+    }
+
+    pub fn retry_transcription(&mut self) -> Result<(), TransitionError> {
+        let Some(artifacts) = self.last_artifacts.clone() else {
+            return Ok(());
+        };
+        if !artifacts.mixed_path.exists() {
+            self.session.fail("mixed audio file missing for retry");
+            return Ok(());
+        }
+        self.session.begin_transcribing()?;
+        self.spawn_transcription(artifacts);
+        Ok(())
+    }
+
+    /// Safely completes any active recording or in-flight transcription before app exit.
+    pub fn finalize_blocking(&mut self, now: Instant) {
+        self.current_segment_mixed = None;
+        if let Some(worker) = self.live_worker.take() {
+            worker.stop();
+        }
+        if matches!(
+            self.session.state(),
+            RecordingState::Recording | RecordingState::Paused
+        ) {
+            let _ = self.session.begin_finalizing(now);
+            let active = self.active_capture.take();
+            let segments = std::mem::take(&mut self.segments);
+            if let Some(dir) = self.session_dir.clone() {
+                match finalize_segments(active, segments, &dir) {
+                    Ok((artifacts, warn)) => {
+                        self.last_artifacts = Some(artifacts);
+                        if warn.is_some() {
+                            self.warning = warn;
+                        }
+                        let _ = self.session.mark_completed();
+                    }
+                    Err(err) => self.session.fail(err),
+                }
+            }
+        }
+        if let Some(res) = self.jobs.join_finalize() {
+            self.handle_finalize_result(res);
+        }
+        if let Some(res) = self.jobs.join_transcribe() {
+            self.handle_transcribe_result(res);
+        }
+    }
+
+    pub fn tick(&mut self, _now: Instant) {
+        if let Some(cap) = self.active_capture.as_mut() {
+            if let Some(err) = cap.poll_unexpected_exit() {
+                self.active_capture.take();
+                self.session.fail(err);
+                return;
+            }
+            if let Some(warn) = cap.metrics().warning {
+                logging::warn(&format!("capture warning: {warn}"));
+                self.warning = Some(warn);
+            }
+            if let (Some(worker), Some(mixed_path)) =
+                (self.live_worker.as_mut(), self.current_segment_mixed.as_deref())
+            {
+                worker.maybe_poll_file(mixed_path);
+            }
+        }
+        if let Some(res) = self.jobs.poll_finalize() {
+            self.handle_finalize_result(res);
+        }
+        if let Some(res) = self.jobs.poll_transcribe() {
+            self.handle_transcribe_result(res);
+        }
+    }
+
+    fn handle_finalize_result(&mut self, result: FinalizeResult) {
+        match result {
+            Ok((artifacts, warn)) => {
+                self.last_artifacts = Some(artifacts.clone());
+                if let Some(w) = &warn {
+                    logging::warn(w);
+                }
+                if warn.is_some() {
+                    self.warning = warn;
+                }
+                if self.session.begin_transcribing().is_ok() {
+                    self.spawn_transcription(artifacts);
+                }
+            }
+            Err(err) => self.session.fail(err),
+        }
+    }
+
+    fn handle_transcribe_result(&mut self, result: TranscribeResult) {
+        match result {
+            Ok(exports) => {
+                self.last_exports = exports;
+                let _ = self.session.mark_completed();
+            }
+            Err(err) => self.session.fail(err),
+        }
+    }
+
+    fn spawn_transcription(&mut self, artifacts: CaptureArtifacts) {
+        let Some(dir) = self.session_dir.clone() else {
+            self.session.fail("missing session directory");
+            return;
+        };
+        let recording_id = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "recording".to_string());
+        let started_at = self
+            .started_at_iso
+            .clone()
+            .unwrap_or_else(|| format_iso8601_utc(SystemTime::now()));
+        let engine = Arc::clone(&self.engine);
+        let cfg = self.transcribe_cfg.clone();
+        let progress = Arc::clone(&self.transcribe_progress);
+        progress.store(0, Ordering::Relaxed);
+
+        self.jobs.spawn_transcribe(move || {
+            transcribe_and_export_with_progress(
+                engine.as_ref(),
+                &artifacts.mixed_path,
+                &dir,
+                &recording_id,
+                &started_at,
+                &cfg,
+                &|pct| progress.store(pct, Ordering::Relaxed),
+            )
+        });
+    }
+
+    pub fn snapshot(&self, now: Instant) -> ServiceSnapshot {
+        let state = self.session.state().clone();
+        let (mic_level, system_level) = match (&state, self.active_capture.as_ref()) {
+            (RecordingState::Recording, Some(cap)) => {
+                let m = cap.metrics();
+                (m.mic_level, m.system_level)
+            }
+            _ => (0.0, 0.0),
+        };
+        let can_retry = matches!(state, RecordingState::Error(_))
+            && self
+                .last_artifacts
+                .as_ref()
+                .is_some_and(|a| a.mixed_path.exists());
+
+        let warning = match &state {
+            RecordingState::Error(msg) => Some(msg.clone()),
+            _ => self.warning.clone(),
+        };
+
+        let pct = self.transcribe_progress.load(Ordering::Relaxed);
+        let live_snippet = self.live_worker.as_ref().and_then(|w| w.latest_snippet());
+
+        ServiceSnapshot {
+            status_label: state_status_label(&state, pct),
+            state,
+            audio_elapsed: self.session.audio_elapsed(now),
+            wall_elapsed: self.session.wall_elapsed(now),
+            mic_level,
+            system_level,
+            warning,
+            live_snippet,
+            can_retry,
+        }
+    }
+}
