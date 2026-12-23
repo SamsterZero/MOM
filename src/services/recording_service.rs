@@ -14,8 +14,8 @@ use crate::services::finalize::{
     retry_export_from_transcript, state_status_label, transcribe_and_export_detailed,
 };
 use crate::services::history::{
-    build_active_record, build_record, complete_and_apply_retention, persist_failed_session,
-    reconcile_store_records, register_recovered_session, save_record,
+    build_active_record, build_record, complete_and_apply_retention, delete_recording_and_files,
+    persist_failed_session, reconcile_store_records, register_recovered_session, save_record,
 };
 use crate::services::jobs::{BackgroundJobs, FinalizeResult, TranscribeResult};
 use crate::services::recovery::recover_orphaned_sessions;
@@ -133,6 +133,38 @@ impl RecordingService {
 
     pub fn store(&self) -> Option<&RecordingStore> {
         self.store.as_ref()
+    }
+
+    pub fn delete_history_record(&mut self, record: &RecordingRecord) -> Result<(), String> {
+        if self.jobs.is_busy()
+            && self
+                .current_record
+                .as_ref()
+                .is_some_and(|r| r.id == record.id)
+        {
+            return Err("cannot delete a recording while it is being processed".into());
+        }
+        if !matches!(
+            self.session.state(),
+            RecordingState::Idle | RecordingState::Completed | RecordingState::Error(_)
+        ) && self
+            .current_record
+            .as_ref()
+            .is_some_and(|r| r.id == record.id)
+        {
+            return Err("cannot delete an active recording".into());
+        }
+        delete_recording_and_files(self.store.as_ref(), record)?;
+        if self
+            .current_record
+            .as_ref()
+            .is_some_and(|r| r.id == record.id)
+        {
+            self.current_record = None;
+            self.last_artifacts = None;
+            self.last_exports.clear();
+        }
+        Ok(())
     }
 
     pub fn set_engine(&mut self, engine: Arc<dyn TranscriptionEngine>) {

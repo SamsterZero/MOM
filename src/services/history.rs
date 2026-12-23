@@ -192,6 +192,37 @@ pub fn save_record(store: Option<&RecordingStore>, record: &RecordingRecord) -> 
     db.upsert(record)
 }
 
+/// Deletes a recording's SQLite entry as well as its session directory and any tracked files.
+pub fn delete_recording_and_files(
+    store: Option<&RecordingStore>,
+    record: &RecordingRecord,
+) -> Result<(), String> {
+    for path in record
+        .mic_path
+        .iter()
+        .chain(record.system_path.iter())
+        .chain(record.mixed_path.iter())
+        .chain(record.export_paths.iter())
+    {
+        if path.exists() {
+            fs::remove_file(path)
+                .map_err(|e| format!("failed to remove {}: {e}", path.display()))?;
+        }
+    }
+    if record.session_dir.exists() {
+        fs::remove_dir_all(&record.session_dir).map_err(|e| {
+            format!(
+                "failed to remove recording folder {}: {e}",
+                record.session_dir.display()
+            )
+        })?;
+    }
+    if let Some(db) = store {
+        db.delete(&record.id)?;
+    }
+    Ok(())
+}
+
 /// Persists the `Completed` record *before* running destructive retention, then
 /// persists the post-cleanup paths and `retention_applied` status.
 pub fn complete_and_apply_retention(
@@ -342,5 +373,51 @@ mod tests {
         assert!(!rec.retention_applied);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_recording_and_files_removes_folder_and_db_row() {
+        let root = std::env::temp_dir().join("mom_history_delete_test");
+        let _ = fs::remove_dir_all(&root);
+        let sess = root.join("sess-del");
+        fs::create_dir_all(&sess).unwrap();
+        let mix = sess.join("mixed.wav");
+        let txt = sess.join("transcript.txt");
+        fs::write(&mix, b"mix").unwrap();
+        fs::write(&txt, b"hello").unwrap();
+
+        let store = RecordingStore::open(&root.join("mom.db")).unwrap();
+        let cfg = TranscribeJobConfig {
+            model_dir: root.clone(),
+            model_name: "base".into(),
+            whisper_cli_path: None,
+            language: "en".into(),
+            backend: InferenceBackend::Auto,
+            export_formats: ExportFormats::default(),
+            mic_enabled: false,
+            system_audio_enabled: false,
+            live_transcription: false,
+            retention_policy: RetentionPolicy::KeepAll,
+        };
+        let artifacts = CaptureArtifacts {
+            mic_path: None,
+            system_path: None,
+            mixed_path: mix,
+        };
+        let mut rec = build_record(
+            &sess,
+            "2026-12-24T00:00:00Z",
+            &artifacts,
+            &cfg,
+            RecordingStatus::Completed,
+        );
+        rec.export_paths = vec![txt];
+        store.upsert(&rec).unwrap();
+
+        delete_recording_and_files(Some(&store), &rec).unwrap();
+        assert!(!sess.exists());
+        assert!(store.get(&rec.id).unwrap().is_none());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

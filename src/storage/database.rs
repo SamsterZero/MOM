@@ -214,6 +214,13 @@ impl RecordingStore {
         Ok(count.max(0) as usize)
     }
 
+    pub fn delete(&self, id: &str) -> Result<(), String> {
+        self.conn
+            .execute("DELETE FROM recordings WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     /// Returns all records that were interrupted (`recording` / `transcribing`) or have
     /// pending retention cleanup (`completed` with `retention_applied = 0`), regardless of age.
     pub fn list_requiring_recovery(&self) -> Result<Vec<RecordingRecord>, String> {

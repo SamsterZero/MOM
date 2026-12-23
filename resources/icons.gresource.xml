@@ -14,5 +14,9 @@
         <file alias="scalable/actions/rotate-cw-symbolic.svg">icons/rotate-cw.svg</file>
         <file alias="scalable/actions/history-symbolic.svg">icons/history.svg</file>
         <file alias="scalable/actions/folder-symbolic.svg">icons/folder.svg</file>
+        <file alias="scalable/actions/save-symbolic.svg">icons/save.svg</file>
+        <file alias="scalable/actions/trash-2-symbolic.svg">icons/trash-2.svg</file>
+        <file alias="scalable/actions/check-symbolic.svg">icons/check.svg</file>
+        <file alias="scalable/actions/alert-triangle-symbolic.svg">icons/alert-triangle.svg</file>
     </gresource>
 </gresources>

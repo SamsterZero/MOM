@@ -3,10 +3,11 @@ use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
 
+use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, ApplicationWindow, Box as GtkBox, Button, DropDown, Label, Orientation, PolicyType,
-    ScrolledWindow, SearchEntry, StringList, Window,
+    Align, ApplicationWindow, Box as GtkBox, Button, DropDown, GestureClick, Label, Orientation,
+    PolicyType, ScrolledWindow, SearchEntry, StringList, Window,
 };
 
 use crate::services::recording_service::RecordingService;
@@ -72,6 +73,63 @@ pub fn has_usable_transcript(rec: &RecordingRecord) -> bool {
         || rec.session_dir.join("transcript.json").exists()
 }
 
+fn parse_datetime_in_tz(started_at: &str, tz: &glib::TimeZone) -> Option<glib::DateTime> {
+    let utc_tz = glib::TimeZone::utc();
+    let dt = glib::DateTime::from_iso8601(started_at, Some(&utc_tz)).ok()?;
+    dt.to_timezone(tz).ok()
+}
+
+pub fn record_date_group_in_tz(started_at: &str, tz: &glib::TimeZone) -> String {
+    if let Some(dt) = parse_datetime_in_tz(started_at, tz)
+        && let Ok(formatted) = dt.format("%d %b %Y")
+    {
+        return formatted.to_string();
+    }
+    started_at
+        .split('T')
+        .next()
+        .filter(|d| !d.is_empty())
+        .unwrap_or("Unknown Date")
+        .to_string()
+}
+
+pub fn record_time_only_in_tz(started_at: &str, tz: &glib::TimeZone) -> String {
+    if let Some(dt) = parse_datetime_in_tz(started_at, tz)
+        && let Ok(formatted) = dt.format("%I:%M %p")
+    {
+        return formatted.to_string();
+    }
+    started_at
+        .split_once('T')
+        .map(|(_, t)| t.trim_end_matches('Z'))
+        .filter(|t| !t.is_empty())
+        .unwrap_or(started_at)
+        .to_string()
+}
+
+pub fn format_recording_duration(duration_seconds: f64) -> String {
+    if !duration_seconds.is_finite() || duration_seconds <= 0.0 {
+        return "00:00".to_string();
+    }
+    let total_secs = duration_seconds.round() as u64;
+    let hours = total_secs / 3600;
+    let mins = (total_secs % 3600) / 60;
+    let secs = total_secs % 60;
+    if hours > 0 {
+        format!("{hours}:{mins:02}:{secs:02}")
+    } else {
+        format!("{mins:02}:{secs:02}")
+    }
+}
+
+pub fn record_date_group(started_at: &str) -> String {
+    record_date_group_in_tz(started_at, &glib::TimeZone::local())
+}
+
+pub fn record_time_only(started_at: &str) -> String {
+    record_time_only_in_tz(started_at, &glib::TimeZone::local())
+}
+
 fn open_path_with_system(path: &Path) {
     let _ = Command::new("xdg-open").arg(path).spawn();
 }
@@ -88,6 +146,10 @@ pub fn open_history_window(
         .default_width(640)
         .default_height(500)
         .build();
+    win.add_css_class("mom-glass-window");
+    if !is_dark {
+        win.add_css_class("mom-light");
+    }
 
     let outer = GtkBox::new(Orientation::Vertical, 10);
     outer.set_margin_top(14);
@@ -143,7 +205,13 @@ pub fn open_history_window(
     let state: HistoryPageState = Rc::new(RefCell::new(load_page(&service, PAGE_SIZE, 0)));
 
     let load_more_btn = Button::with_label("Load More");
+    load_more_btn.add_css_class("mom-btn-secondary");
     load_more_btn.set_halign(Align::Center);
+
+    let on_refresh: Rc<dyn Fn()> = Rc::new({
+        let refresh_btn = refresh_btn.clone();
+        move || refresh_btn.emit_clicked()
+    });
 
     let rebuild_list = {
         let state = Rc::clone(&state);
@@ -153,6 +221,7 @@ pub fn open_history_window(
         let service = Rc::clone(&service);
         let win_ref = win.clone();
         let load_more_btn = load_more_btn.clone();
+        let on_refresh = Rc::clone(&on_refresh);
         move || {
             while let Some(child) = list_box.first_child() {
                 list_box.remove(&child);
@@ -198,8 +267,23 @@ pub fn open_history_window(
                 list_box.append(&empty);
                 return;
             }
+            let mut current_date: Option<String> = None;
             for rec in matches {
-                list_box.append(&build_history_row(rec, &service, &win_ref, is_dark));
+                let date = record_date_group(&rec.started_at);
+                if current_date.as_deref() != Some(date.as_str()) {
+                    let date_lbl = Label::new(Some(&date));
+                    date_lbl.set_halign(Align::Start);
+                    date_lbl.add_css_class("mom-history-date");
+                    list_box.append(&date_lbl);
+                    current_date = Some(date);
+                }
+                list_box.append(&build_history_row(
+                    rec,
+                    &service,
+                    &win_ref,
+                    is_dark,
+                    &on_refresh,
+                ));
             }
         }
     };
@@ -249,6 +333,7 @@ pub fn open_history_window(
     spacer.set_hexpand(true);
     footer.append(&spacer);
     let close_btn = Button::with_label("Close");
+    close_btn.add_css_class("mom-btn-secondary");
     {
         let win_ref = win.clone();
         close_btn.connect_clicked(move |_| win_ref.close());
@@ -265,18 +350,55 @@ fn build_history_row(
     service: &Rc<RefCell<RecordingService>>,
     win: &Window,
     is_dark: bool,
+    on_refresh: &Rc<dyn Fn()>,
 ) -> GtkBox {
-    let row = GtkBox::new(Orientation::Horizontal, 8);
-    row.set_margin_bottom(4);
+    let row = GtkBox::new(Orientation::Horizontal, 10);
+    row.add_css_class("mom-history-row");
 
-    let info = GtkBox::new(Orientation::Vertical, 2);
+    let time_lbl = Label::new(Some(&record_time_only(&rec.started_at)));
+    time_lbl.set_halign(Align::Start);
+    time_lbl.set_valign(Align::Center);
+    time_lbl.set_xalign(0.0);
+    time_lbl.add_css_class("mom-history-time");
+    row.append(&time_lbl);
+
+    let info = GtkBox::new(Orientation::Vertical, 4);
     info.set_hexpand(true);
 
+    let header_row = GtkBox::new(Orientation::Horizontal, 8);
     let title = Label::new(Some(&rec.title));
     title.set_halign(Align::Start);
-    info.append(&title);
+    header_row.append(&title);
 
-    let status_lbl = status_display_label(rec.status);
+    match rec.status {
+        RecordingStatus::Completed => {
+            let check_icon = icons::action_sized("check", 14, icons::COLOR_SAVED);
+            check_icon.set_tooltip_text(Some("Completed"));
+            header_row.append(&check_icon);
+        }
+        RecordingStatus::Interrupted => {
+            let warn_icon = icons::action_sized("alert-triangle", 14, icons::COLOR_WARNING);
+            warn_icon.set_tooltip_text(Some("Interrupted"));
+            header_row.append(&warn_icon);
+        }
+        _ => {
+            let pill = Label::new(Some(status_display_label(rec.status)));
+            pill.add_css_class("mom-pill");
+            match rec.status {
+                RecordingStatus::Recovered => pill.add_css_class("mom-pill-recovered"),
+                RecordingStatus::TranscriptionFailed
+                | RecordingStatus::ExportFailed
+                | RecordingStatus::Failed => pill.add_css_class("mom-pill-failed"),
+                RecordingStatus::Completed
+                | RecordingStatus::Interrupted
+                | RecordingStatus::Recording
+                | RecordingStatus::Transcribing => {}
+            }
+            header_row.append(&pill);
+        }
+    }
+    info.append(&header_row);
+
     let retention_txt = if let Some(summary) = rec.retention_summary.as_deref() {
         summary.to_string()
     } else if rec.status == RecordingStatus::Completed && !rec.retention_applied {
@@ -289,34 +411,33 @@ fn build_history_row(
         .as_deref()
         .map(|e| format!(" • {e}"))
         .unwrap_or_default();
-    let status_txt = format!(
-        "{status_lbl} • {:.1}s • {} • {retention_txt}{detail}",
-        rec.duration_seconds, rec.started_at
-    );
+    let status_txt = format!("{retention_txt}{detail}");
     let sub = Label::new(Some(&status_txt));
     sub.set_halign(Align::Start);
     sub.set_wrap(true);
     sub.add_css_class("dim-label");
     info.append(&sub);
-    row.append(&info);
-
-    if let Some(transcript) = rec.export_paths.iter().find(|p| p.exists()) {
-        let open_btn = Button::with_label("Transcript");
-        open_btn.set_tooltip_text(Some("Open transcript file"));
-        let path = transcript.clone();
-        open_btn.connect_clicked(move |_| open_path_with_system(&path));
-        row.append(&open_btn);
-    }
 
     if rec.session_dir.exists() {
-        let dir_btn = icons::icon_button("folder", "Open recording folder", is_dark);
+        info.set_tooltip_text(Some("Click to open recording folder"));
+        info.set_cursor_from_name(Some("pointer"));
+        let click = GestureClick::new();
         let dir_path = rec.session_dir.clone();
-        dir_btn.connect_clicked(move |_| open_path_with_system(&dir_path));
-        row.append(&dir_btn);
+        click.connect_released(move |_, _, _, _| open_path_with_system(&dir_path));
+        info.add_controller(click);
     }
+
+    row.append(&info);
+
+    let duration_lbl = Label::new(Some(&format_recording_duration(rec.duration_seconds)));
+    duration_lbl.set_valign(Align::Center);
+    duration_lbl.add_css_class("mom-history-duration");
+    duration_lbl.set_tooltip_text(Some("Total recording duration"));
+    row.append(&duration_lbl);
 
     if rec.status == RecordingStatus::ExportFailed && has_usable_transcript(rec) {
         let export_btn = Button::with_label("Retry Export");
+        export_btn.add_css_class("mom-btn-secondary");
         export_btn.set_tooltip_text(Some("Retry exporting from existing transcript"));
         let svc_ref = Rc::clone(service);
         let win_ref = win.clone();
@@ -354,6 +475,27 @@ fn build_history_row(
         });
         row.append(&retry_btn);
     }
+
+    let delete_btn = icons::icon_button("trash-2", "Delete recording and files", is_dark);
+    delete_btn.set_child(Some(&icons::action_sized(
+        "trash-2",
+        16,
+        icons::COLOR_ON_ACCENT,
+    )));
+    delete_btn.add_css_class("mom-btn-danger");
+    {
+        let svc_ref = Rc::clone(service);
+        let rec_clone = rec.clone();
+        let on_refresh = Rc::clone(on_refresh);
+        delete_btn.connect_clicked(move |_| {
+            if let Err(err) = svc_ref.borrow_mut().delete_history_record(&rec_clone) {
+                eprintln!("history delete failed: {err}");
+            } else {
+                on_refresh();
+            }
+        });
+    }
+    row.append(&delete_btn);
 
     row
 }
@@ -415,5 +557,28 @@ mod tests {
             status_display_label(RecordingStatus::ExportFailed),
             "Export Failed"
         );
+        let utc = glib::TimeZone::utc();
+        assert_eq!(
+            record_date_group_in_tz("2026-12-23T14:29:23Z", &utc),
+            "23 Dec 2026"
+        );
+        assert_eq!(
+            record_time_only_in_tz("2026-12-23T14:29:23Z", &utc),
+            "02:29 PM"
+        );
+
+        let ist = glib::TimeZone::from_offset(5 * 3600 + 30 * 60);
+        assert_eq!(
+            record_date_group_in_tz("2026-12-23T18:55:16Z", &ist),
+            "24 Dec 2026"
+        );
+        assert_eq!(
+            record_time_only_in_tz("2026-12-23T18:55:16Z", &ist),
+            "12:25 AM"
+        );
+
+        assert_eq!(format_recording_duration(0.0), "00:00");
+        assert_eq!(format_recording_duration(65.0), "01:05");
+        assert_eq!(format_recording_duration(3665.0), "1:01:05");
     }
 }

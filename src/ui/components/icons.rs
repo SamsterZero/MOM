@@ -4,12 +4,15 @@ use gtk4::gdk::Display;
 use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
-use gtk4::{Button, Image, Svg};
+use gtk4::{Align, Button, Image, Svg};
 
 pub const RESOURCE_PREFIX: &str = "/io/github/mom/WhisperBar/icons";
 pub const COLOR_LIGHT_FG: &str = "#111827";
 pub const COLOR_DARK_FG: &str = "#f3f4f6";
 pub const COLOR_ON_ACCENT: &str = "#ffffff";
+pub const COLOR_RECORD_DOT: &str = "#ef4444";
+pub const COLOR_SAVED: &str = "#4ade80";
+pub const COLOR_WARNING: &str = "#fbbf24";
 
 static REGISTER_ONCE: Once = Once::new();
 
@@ -60,6 +63,9 @@ pub fn set_action_icon(image: &Image, name: &str, color: &str) {
 pub fn icon_button(name: &str, tooltip: &str, is_dark: bool) -> Button {
     let btn = Button::new();
     btn.add_css_class("mom-icon-btn");
+    btn.set_halign(Align::Center);
+    btn.set_valign(Align::Center);
+    btn.set_size_request(28, 28);
     btn.set_child(Some(&action(name, is_dark)));
     btn.set_tooltip_text(Some(tooltip));
     btn.update_property(&[gtk4::accessible::Property::Label(tooltip)]);

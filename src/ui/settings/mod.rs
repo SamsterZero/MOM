@@ -39,6 +39,10 @@ pub fn open_settings_window(
         .default_width(580)
         .default_height(680)
         .build();
+    win.add_css_class("mom-glass-window");
+    if !theme_manager.borrow().is_dark() {
+        win.add_css_class("mom-light");
+    }
 
     let outer = GtkBox::new(Orientation::Vertical, 12);
     outer.set_margin_top(14);
@@ -58,6 +62,7 @@ pub fn open_settings_window(
         .column_spacing(14)
         .margin_end(6)
         .build();
+    grid.add_css_class("mom-glass-section");
     scroll.set_child(Some(&grid));
     outer.append(&scroll);
 
@@ -243,6 +248,7 @@ pub fn open_settings_window(
     let spacer = GtkBox::new(Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
     let cancel_btn = Button::with_label("Cancel");
+    cancel_btn.add_css_class("mom-btn-secondary");
     let save_btn = Button::with_label("Save");
     save_btn.add_css_class("suggested-action");
     btn_row.append(&quit_btn);

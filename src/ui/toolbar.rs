@@ -50,50 +50,84 @@ pub fn build_toolbar_window(
     window.set_child(Some(&handle));
 
     let is_dark = theme_manager.borrow().is_dark();
-    let fg = icons::theme_fg_color(is_dark);
+    let glass_fg = icons::COLOR_ON_ACCENT;
 
-    let grip = icons::action("grip-vertical", is_dark);
+    let grip = icons::action_sized("grip-vertical", 16, glass_fg);
     grip.add_css_class("mom-grip");
     grip.set_tooltip_text(Some("Drag to move toolbar"));
     root.append(&grip);
 
-    let primary_btn = Button::new();
-    primary_btn.add_css_class("suggested-action");
-    primary_btn.add_css_class("mom-transport-btn");
-    let primary_icon = icons::action_sized("circle-dot", 16, icons::COLOR_ON_ACCENT);
-    primary_btn.set_child(Some(&primary_icon));
-    primary_btn.set_tooltip_text(Some("Record"));
-    primary_btn.update_property(&[gtk4::accessible::Property::Label("Record")]);
-    root.append(&primary_btn);
+    let record_stop_btn = Button::new();
+    record_stop_btn.add_css_class("mom-transport-btn");
+    record_stop_btn.add_css_class("mom-record-btn");
+    record_stop_btn.set_halign(Align::Center);
+    record_stop_btn.set_valign(Align::Center);
+    record_stop_btn.set_size_request(30, 30);
+    let record_stop_icon = icons::action_sized("circle-dot", 16, icons::COLOR_RECORD_DOT);
+    record_stop_btn.set_child(Some(&record_stop_icon));
+    record_stop_btn.set_tooltip_text(Some("Record"));
+    record_stop_btn.update_property(&[gtk4::accessible::Property::Label("Record")]);
+    root.append(&record_stop_btn);
 
-    let stop_btn = Button::new();
-    stop_btn.add_css_class("destructive-action");
-    stop_btn.add_css_class("mom-transport-btn");
-    stop_btn.set_sensitive(false);
-    let stop_icon = icons::action_sized("square", 15, icons::COLOR_ON_ACCENT);
-    stop_btn.set_child(Some(&stop_icon));
-    stop_btn.set_tooltip_text(Some("Stop recording"));
-    stop_btn.update_property(&[gtk4::accessible::Property::Label("Stop recording")]);
-    root.append(&stop_btn);
+    let pause_resume_btn = Button::new();
+    pause_resume_btn.add_css_class("mom-transport-btn");
+    pause_resume_btn.set_halign(Align::Center);
+    pause_resume_btn.set_valign(Align::Center);
+    pause_resume_btn.set_size_request(30, 30);
+    pause_resume_btn.set_sensitive(false);
+    let pause_resume_icon = icons::action_sized("pause", 15, icons::COLOR_ON_ACCENT);
+    pause_resume_btn.set_child(Some(&pause_resume_icon));
+    pause_resume_btn.set_tooltip_text(Some("Pause recording"));
+    pause_resume_btn.update_property(&[gtk4::accessible::Property::Label("Pause recording")]);
+    root.append(&pause_resume_btn);
+
+    let readout_box = GtkBox::new(Orientation::Horizontal, 6);
+    readout_box.set_valign(Align::Center);
 
     let timer_label = Label::new(Some("00:00"));
     timer_label.add_css_class("mom-timer");
-    root.append(&timer_label);
+    timer_label.set_valign(Align::Center);
+    readout_box.append(&timer_label);
 
     let status_label = Label::new(Some("Ready"));
     status_label.add_css_class("mom-status");
-    root.append(&status_label);
+    status_label.set_valign(Align::Center);
+    status_label.set_visible(false);
+    readout_box.append(&status_label);
 
-    let retry_btn = icons::icon_button("rotate-cw", "Retry transcription", is_dark);
+    let wave_box = GtkBox::new(Orientation::Horizontal, 3);
+    wave_box.add_css_class("mom-wave-box");
+    wave_box.set_halign(Align::Center);
+    wave_box.set_valign(Align::Center);
+    wave_box.set_visible(false);
+    wave_box.set_tooltip_text(Some("Transcribing…"));
+    for i in 1..=5 {
+        let bar = GtkBox::new(Orientation::Vertical, 0);
+        bar.add_css_class("mom-wave-bar");
+        bar.add_css_class(&format!("mom-wave-bar-{i}"));
+        wave_box.append(&bar);
+    }
+    readout_box.append(&wave_box);
+
+    let saved_icon = icons::action_sized("save", 13, icons::COLOR_SAVED);
+    saved_icon.set_halign(Align::Center);
+    saved_icon.set_visible(false);
+    saved_icon.set_tooltip_text(Some("Saved"));
+    readout_box.append(&saved_icon);
+
+    root.append(&readout_box);
+
+    let retry_btn = icons::icon_button("rotate-cw", "Retry transcription", true);
     retry_btn.set_visible(false);
     root.append(&retry_btn);
 
     // Compact Mic & System audio activity indicators
     let meters_box = GtkBox::new(Orientation::Vertical, 2);
     meters_box.set_valign(Align::Center);
+    meters_box.add_css_class("mom-meter-muted");
 
     let mic_row = GtkBox::new(Orientation::Horizontal, 4);
-    let mic_icon = icons::action_sized("mic", 12, fg);
+    let mic_icon = icons::action_sized("mic", 12, glass_fg);
     mic_icon.add_css_class("mom-meter-icon");
     mic_icon.set_tooltip_text(Some("Microphone activity"));
     let mic_bar = ProgressBar::new();
@@ -103,7 +137,7 @@ pub fn build_toolbar_window(
     mic_row.append(&mic_bar);
 
     let sys_row = GtkBox::new(Orientation::Horizontal, 4);
-    let sys_icon = icons::action_sized("volume-2", 12, fg);
+    let sys_icon = icons::action_sized("volume-2", 12, glass_fg);
     sys_icon.add_css_class("mom-meter-icon");
     sys_icon.set_tooltip_text(Some("System audio activity"));
     let sys_bar = ProgressBar::new();
@@ -117,59 +151,21 @@ pub fn build_toolbar_window(
     meters_box.set_visible(settings.borrow().show_audio_meters);
     root.append(&meters_box);
 
-    let history_btn = icons::icon_button("history", "Recording history", is_dark);
+    let history_btn = icons::icon_button("history", "Recording history", true);
     root.append(&history_btn);
 
-    let settings_btn = icons::icon_button("settings", "Settings", is_dark);
+    let settings_btn = icons::icon_button("settings", "Settings", true);
     root.append(&settings_btn);
 
-    let minimize_btn = icons::icon_button("minus", "Minimize to tray", is_dark);
+    let minimize_btn = icons::icon_button("minus", "Minimize to tray", true);
     root.append(&minimize_btn);
 
-    {
-        let grip = grip.clone();
-        let mic_icon = mic_icon.clone();
-        let sys_icon = sys_icon.clone();
-        let retry_btn = retry_btn.clone();
-        let history_btn = history_btn.clone();
-        let settings_btn = settings_btn.clone();
-        let minimize_btn = minimize_btn.clone();
-        theme_manager.borrow_mut().connect_changed(move |dark| {
-            let color = icons::theme_fg_color(dark);
-            icons::set_action_icon(&grip, "grip-vertical", color);
-            icons::set_action_icon(&mic_icon, "mic", color);
-            icons::set_action_icon(&sys_icon, "volume-2", color);
-            if let Some(img) = retry_btn
-                .child()
-                .and_then(|w| w.downcast::<gtk4::Image>().ok())
-            {
-                icons::set_action_icon(&img, "rotate-cw", color);
-            }
-            if let Some(img) = history_btn
-                .child()
-                .and_then(|w| w.downcast::<gtk4::Image>().ok())
-            {
-                icons::set_action_icon(&img, "history", color);
-            }
-            if let Some(img) = settings_btn
-                .child()
-                .and_then(|w| w.downcast::<gtk4::Image>().ok())
-            {
-                icons::set_action_icon(&img, "settings", color);
-            }
-            if let Some(img) = minimize_btn
-                .child()
-                .and_then(|w| w.downcast::<gtk4::Image>().ok())
-            {
-                icons::set_action_icon(&img, "minus", color);
-            }
-        });
-    }
+    let _ = is_dark;
 
-    // Wire Primary button (Start / Pause / Resume)
+    // Wire Record / Stop button
     {
         let service = Rc::clone(&service);
-        primary_btn.connect_clicked(move |_| {
+        record_stop_btn.connect_clicked(move |_| {
             let now = Instant::now();
             let mut svc = service.borrow_mut();
             let state = svc.snapshot(now).state;
@@ -177,23 +173,29 @@ pub fn build_toolbar_window(
                 RecordingState::Idle | RecordingState::Completed | RecordingState::Error(_) => {
                     svc.start(now)
                 }
+                RecordingState::Recording | RecordingState::Paused => svc.stop(now),
+                _ => Ok(()),
+            };
+            if let Err(e) = res {
+                eprintln!("record/stop action ignored: {e}");
+            }
+        });
+    }
+
+    // Wire Pause / Resume button
+    {
+        let service = Rc::clone(&service);
+        pause_resume_btn.connect_clicked(move |_| {
+            let now = Instant::now();
+            let mut svc = service.borrow_mut();
+            let state = svc.snapshot(now).state;
+            let res = match state {
                 RecordingState::Recording => svc.pause(now),
                 RecordingState::Paused => svc.resume(now),
                 _ => Ok(()),
             };
             if let Err(e) = res {
-                eprintln!("toolbar action ignored: {e}");
-            }
-        });
-    }
-
-    // Wire Stop button
-    {
-        let service = Rc::clone(&service);
-        stop_btn.connect_clicked(move |_| {
-            let now = Instant::now();
-            if let Err(e) = service.borrow_mut().stop(now) {
-                eprintln!("stop ignored: {e}");
+                eprintln!("pause/resume action ignored: {e}");
             }
         });
     }
@@ -343,63 +345,122 @@ pub fn build_toolbar_window(
 
         if snap.status_label != prev_status {
             status_label.set_text(&snap.status_label);
+            if snap.state == RecordingState::Transcribing {
+                wave_box.set_tooltip_text(Some(&snap.status_label));
+            }
             prev_status = snap.status_label;
         }
 
         if prev_state.as_ref() != Some(&snap.state) {
+            let is_transcribing = snap.state == RecordingState::Transcribing;
+            let is_completed = snap.state == RecordingState::Completed;
+            let show_status_text = matches!(
+                snap.state,
+                RecordingState::Initializing
+                    | RecordingState::Finalizing
+                    | RecordingState::Error(_)
+            );
+            status_label.set_visible(show_status_text);
+            wave_box.set_visible(is_transcribing);
+            saved_icon.set_visible(is_completed);
+            timer_label.remove_css_class("mom-timer-paused");
+            root.remove_css_class("mom-state-recording");
+            root.remove_css_class("mom-state-paused");
+            root.remove_css_class("mom-state-busy");
+            root.remove_css_class("mom-state-error");
             status_label.remove_css_class("mom-status-recording");
             status_label.remove_css_class("mom-status-paused");
+            status_label.remove_css_class("mom-status-busy");
             status_label.remove_css_class("mom-status-completed");
             status_label.remove_css_class("mom-status-error");
-            primary_btn.remove_css_class("mom-recording-active");
+            record_stop_btn.remove_css_class("mom-stop-btn");
+            record_stop_btn.remove_css_class("mom-record-btn");
+            pause_resume_btn.remove_css_class("mom-recording-active");
+            meters_box.add_css_class("mom-meter-muted");
 
             match &snap.state {
                 RecordingState::Idle | RecordingState::Completed | RecordingState::Error(_) => {
-                    icons::set_action_icon(&primary_icon, "circle-dot", icons::COLOR_ON_ACCENT);
-                    primary_btn.set_tooltip_text(Some("Record"));
-                    primary_btn.update_property(&[gtk4::accessible::Property::Label("Record")]);
-                    primary_btn.set_sensitive(true);
-                    stop_btn.set_sensitive(false);
+                    icons::set_action_icon(
+                        &record_stop_icon,
+                        "circle-dot",
+                        icons::COLOR_RECORD_DOT,
+                    );
+                    record_stop_btn.add_css_class("mom-record-btn");
+                    record_stop_btn.set_tooltip_text(Some("Record"));
+                    record_stop_btn.update_property(&[gtk4::accessible::Property::Label("Record")]);
+                    record_stop_btn.set_sensitive(true);
+
+                    icons::set_action_icon(&pause_resume_icon, "pause", icons::COLOR_ON_ACCENT);
+                    pause_resume_btn.set_tooltip_text(Some("Pause recording"));
+                    pause_resume_btn
+                        .update_property(&[gtk4::accessible::Property::Label("Pause recording")]);
+                    pause_resume_btn.set_sensitive(false);
+
                     if matches!(snap.state, RecordingState::Completed) {
                         status_label.add_css_class("mom-status-completed");
                     } else if matches!(snap.state, RecordingState::Error(_)) {
+                        root.add_css_class("mom-state-error");
                         status_label.add_css_class("mom-status-error");
                     }
                 }
                 RecordingState::Initializing => {
-                    icons::set_action_icon(&primary_icon, "circle-dot", icons::COLOR_ON_ACCENT);
-                    primary_btn.set_tooltip_text(Some("Starting…"));
-                    primary_btn.update_property(&[gtk4::accessible::Property::Label(
+                    icons::set_action_icon(&record_stop_icon, "circle-dot", icons::COLOR_ON_ACCENT);
+                    record_stop_btn.add_css_class("mom-record-btn");
+                    root.add_css_class("mom-state-busy");
+                    status_label.add_css_class("mom-status-busy");
+                    record_stop_btn.set_tooltip_text(Some("Starting…"));
+                    record_stop_btn.update_property(&[gtk4::accessible::Property::Label(
                         "Starting recording",
                     )]);
-                    primary_btn.set_sensitive(false);
-                    stop_btn.set_sensitive(false);
+                    record_stop_btn.set_sensitive(false);
+                    pause_resume_btn.set_sensitive(false);
                 }
                 RecordingState::Recording => {
-                    icons::set_action_icon(&primary_icon, "pause", icons::COLOR_ON_ACCENT);
-                    primary_btn.add_css_class("mom-recording-active");
-                    primary_btn.set_tooltip_text(Some("Pause"));
-                    primary_btn
+                    icons::set_action_icon(&record_stop_icon, "square", icons::COLOR_ON_ACCENT);
+                    record_stop_btn.add_css_class("mom-stop-btn");
+                    record_stop_btn.set_tooltip_text(Some("Stop recording"));
+                    record_stop_btn
+                        .update_property(&[gtk4::accessible::Property::Label("Stop recording")]);
+                    record_stop_btn.set_sensitive(true);
+
+                    icons::set_action_icon(&pause_resume_icon, "pause", icons::COLOR_ON_ACCENT);
+                    pause_resume_btn.add_css_class("mom-recording-active");
+                    pause_resume_btn.set_tooltip_text(Some("Pause"));
+                    pause_resume_btn
                         .update_property(&[gtk4::accessible::Property::Label("Pause recording")]);
-                    primary_btn.set_sensitive(true);
-                    stop_btn.set_sensitive(true);
+                    pause_resume_btn.set_sensitive(true);
+
+                    root.add_css_class("mom-state-recording");
+                    meters_box.remove_css_class("mom-meter-muted");
                     status_label.add_css_class("mom-status-recording");
                 }
                 RecordingState::Paused => {
-                    icons::set_action_icon(&primary_icon, "play", icons::COLOR_ON_ACCENT);
-                    primary_btn.set_tooltip_text(Some("Resume"));
-                    primary_btn
+                    icons::set_action_icon(&record_stop_icon, "square", icons::COLOR_ON_ACCENT);
+                    record_stop_btn.add_css_class("mom-stop-btn");
+                    record_stop_btn.set_tooltip_text(Some("Stop recording"));
+                    record_stop_btn
+                        .update_property(&[gtk4::accessible::Property::Label("Stop recording")]);
+                    record_stop_btn.set_sensitive(true);
+
+                    icons::set_action_icon(&pause_resume_icon, "play", icons::COLOR_ON_ACCENT);
+                    pause_resume_btn.set_tooltip_text(Some("Resume"));
+                    pause_resume_btn
                         .update_property(&[gtk4::accessible::Property::Label("Resume recording")]);
-                    primary_btn.set_sensitive(true);
-                    stop_btn.set_sensitive(true);
-                    status_label.add_css_class("mom-status-paused");
+                    pause_resume_btn.set_sensitive(true);
+
+                    root.add_css_class("mom-state-paused");
+                    timer_label.add_css_class("mom-timer-paused");
                 }
                 RecordingState::Finalizing | RecordingState::Transcribing => {
-                    icons::set_action_icon(&primary_icon, "pause", icons::COLOR_ON_ACCENT);
-                    primary_btn.set_tooltip_text(Some("Working…"));
-                    primary_btn.update_property(&[gtk4::accessible::Property::Label("Processing")]);
-                    primary_btn.set_sensitive(false);
-                    stop_btn.set_sensitive(false);
+                    icons::set_action_icon(&record_stop_icon, "square", icons::COLOR_ON_ACCENT);
+                    record_stop_btn.add_css_class("mom-record-btn");
+                    root.add_css_class("mom-state-busy");
+                    status_label.add_css_class("mom-status-busy");
+                    record_stop_btn.set_tooltip_text(Some("Working…"));
+                    record_stop_btn
+                        .update_property(&[gtk4::accessible::Property::Label("Processing")]);
+                    record_stop_btn.set_sensitive(false);
+                    pause_resume_btn.set_sensitive(false);
                 }
             }
             prev_state = Some(snap.state);
