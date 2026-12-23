@@ -66,7 +66,10 @@ pub fn complete_and_apply_retention(
     record.error_message = None;
     record.export_paths = exports;
     if let Err(err) = apply_retention_policy(record) {
-        logging::warn(&format!("retention policy skipped for {}: {err}", record.id));
+        logging::warn(&format!(
+            "retention policy skipped for {}: {err}",
+            record.id
+        ));
     }
     save_record(store, record);
 }

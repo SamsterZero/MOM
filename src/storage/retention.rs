@@ -85,7 +85,11 @@ mod tests {
     use super::*;
     use std::env;
 
-    fn make_record(dir: &std::path::Path, status: RecordingStatus, policy: RetentionPolicy) -> RecordingRecord {
+    fn make_record(
+        dir: &std::path::Path,
+        status: RecordingStatus,
+        policy: RetentionPolicy,
+    ) -> RecordingRecord {
         fs::create_dir_all(dir).unwrap();
         let mic = dir.join("mic.wav");
         let sys = dir.join("system.wav");
@@ -119,7 +123,11 @@ mod tests {
     fn refuses_retention_on_failed_recording() {
         let dir = env::temp_dir().join("mom_retention_failed_test");
         let _ = fs::remove_dir_all(&dir);
-        let mut rec = make_record(&dir, RecordingStatus::Failed, RetentionPolicy::KeepTranscriptOnly);
+        let mut rec = make_record(
+            &dir,
+            RecordingStatus::Failed,
+            RetentionPolicy::KeepTranscriptOnly,
+        );
 
         let err = apply_retention_policy(&mut rec).unwrap_err();
         assert!(err.contains("completed"));

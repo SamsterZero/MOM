@@ -101,8 +101,7 @@ impl RecordingStore {
     }
 
     pub fn upsert(&self, rec: &RecordingRecord) -> Result<(), String> {
-        let exports_json =
-            serde_json::to_string(&rec.export_paths).map_err(|e| e.to_string())?;
+        let exports_json = serde_json::to_string(&rec.export_paths).map_err(|e| e.to_string())?;
         let policy_json =
             serde_json::to_string(&rec.retention_policy).map_err(|e| e.to_string())?;
 
@@ -136,9 +135,15 @@ impl RecordingStore {
                     rec.status.as_str(),
                     rec.error_message,
                     rec.session_dir.to_string_lossy().as_ref(),
-                    rec.mic_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
-                    rec.system_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
-                    rec.mixed_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                    rec.mic_path
+                        .as_ref()
+                        .map(|p| p.to_string_lossy().into_owned()),
+                    rec.system_path
+                        .as_ref()
+                        .map(|p| p.to_string_lossy().into_owned()),
+                    rec.mixed_path
+                        .as_ref()
+                        .map(|p| p.to_string_lossy().into_owned()),
                     exports_json,
                     policy_json,
                     i32::from(rec.retention_applied),
@@ -255,7 +260,10 @@ mod tests {
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].id, "rec-2");
         assert_eq!(list[1].id, "rec-1");
-        assert_eq!(store.get("rec-1").unwrap().unwrap().status, RecordingStatus::Failed);
+        assert_eq!(
+            store.get("rec-1").unwrap().unwrap().status,
+            RecordingStatus::Failed
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
