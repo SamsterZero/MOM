@@ -121,29 +121,33 @@ pub fn build_toolbar_window(
     retry_btn.set_visible(false);
     root.append(&retry_btn);
 
-    // Compact Mic & System audio activity indicators
+    // Compact Mic & System audio toggle buttons + activity bars
     let meters_box = GtkBox::new(Orientation::Vertical, 2);
     meters_box.set_valign(Align::Center);
     meters_box.add_css_class("mom-meter-muted");
 
     let mic_row = GtkBox::new(Orientation::Horizontal, 4);
-    let mic_icon = icons::action_sized("mic", 12, glass_fg);
-    mic_icon.add_css_class("mom-meter-icon");
-    mic_icon.set_tooltip_text(Some("Microphone activity"));
+    mic_row.set_valign(Align::Center);
+    let mic_btn = icons::icon_button("mic", "Microphone: On (click to turn off)", true);
+    mic_btn.set_size_request(18, 18);
+    mic_btn.set_child(Some(&icons::action_sized("mic", 11, glass_fg)));
+    mic_btn.add_css_class("mom-meter-icon-btn");
     let mic_bar = ProgressBar::new();
     mic_bar.add_css_class("mom-meter");
     mic_bar.set_valign(Align::Center);
-    mic_row.append(&mic_icon);
+    mic_row.append(&mic_btn);
     mic_row.append(&mic_bar);
 
     let sys_row = GtkBox::new(Orientation::Horizontal, 4);
-    let sys_icon = icons::action_sized("volume-2", 12, glass_fg);
-    sys_icon.add_css_class("mom-meter-icon");
-    sys_icon.set_tooltip_text(Some("System audio activity"));
+    sys_row.set_valign(Align::Center);
+    let sys_btn = icons::icon_button("volume-2", "System audio: On (click to turn off)", true);
+    sys_btn.set_size_request(18, 18);
+    sys_btn.set_child(Some(&icons::action_sized("volume-2", 11, glass_fg)));
+    sys_btn.add_css_class("mom-meter-icon-btn");
     let sys_bar = ProgressBar::new();
     sys_bar.add_css_class("mom-meter");
     sys_bar.set_valign(Align::Center);
-    sys_row.append(&sys_icon);
+    sys_row.append(&sys_btn);
     sys_row.append(&sys_bar);
 
     meters_box.append(&mic_row);
@@ -241,6 +245,34 @@ pub fn build_toolbar_window(
         });
     }
 
+    // Wire Mic & System meter toggle buttons
+    {
+        let settings = Rc::clone(&settings);
+        let service = Rc::clone(&service);
+        let config_path = config_path.clone();
+        mic_btn.connect_clicked(move |_| {
+            let mut s = settings.borrow_mut();
+            s.mic_enabled = !s.mic_enabled;
+            if let Err(err) = s.save(&config_path) {
+                eprintln!("failed to save mic toggle: {err}");
+            }
+            service.borrow_mut().update_settings(&s);
+        });
+    }
+    {
+        let settings = Rc::clone(&settings);
+        let service = Rc::clone(&service);
+        let config_path = config_path.clone();
+        sys_btn.connect_clicked(move |_| {
+            let mut s = settings.borrow_mut();
+            s.system_audio_enabled = !s.system_audio_enabled;
+            if let Err(err) = s.save(&config_path) {
+                eprintln!("failed to save system audio toggle: {err}");
+            }
+            service.borrow_mut().update_settings(&s);
+        });
+    }
+
     // Wire History button
     {
         let parent = window.clone();
@@ -281,6 +313,8 @@ pub fn build_toolbar_window(
     let mut prev_tooltip: Option<String> = None;
     let mut prev_can_retry = false;
     let mut meters_cleared = true;
+    let mut prev_mic_enabled: Option<bool> = None;
+    let mut prev_sys_enabled: Option<bool> = None;
 
     glib::timeout_add_local(Duration::from_millis(100), move || {
         let _keep_tray_alive = &tray_handle;
@@ -297,21 +331,25 @@ pub fn build_toolbar_window(
         if meters_box.is_visible() != show_meters {
             meters_box.set_visible(show_meters);
         }
-        if show_meters {
+        if prev_mic_enabled != Some(mic_enabled) {
             if mic_enabled {
                 mic_row.remove_css_class("mom-meter-disabled");
-                mic_icon.set_tooltip_text(Some("Microphone activity"));
+                mic_btn.set_tooltip_text(Some("Microphone: On (click to turn off)"));
             } else {
                 mic_row.add_css_class("mom-meter-disabled");
-                mic_icon.set_tooltip_text(Some("Microphone disabled"));
+                mic_btn.set_tooltip_text(Some("Microphone: Off (click to turn on)"));
             }
+            prev_mic_enabled = Some(mic_enabled);
+        }
+        if prev_sys_enabled != Some(sys_enabled) {
             if sys_enabled {
                 sys_row.remove_css_class("mom-meter-disabled");
-                sys_icon.set_tooltip_text(Some("System audio activity"));
+                sys_btn.set_tooltip_text(Some("System audio: On (click to turn off)"));
             } else {
                 sys_row.add_css_class("mom-meter-disabled");
-                sys_icon.set_tooltip_text(Some("System audio disabled"));
+                sys_btn.set_tooltip_text(Some("System audio: Off (click to turn on)"));
             }
+            prev_sys_enabled = Some(sys_enabled);
         }
 
         let formatted_time = format_duration(snap.audio_elapsed);

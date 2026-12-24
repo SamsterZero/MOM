@@ -25,6 +25,11 @@ fn all_action_icons_are_bundled() {
         "trash-2",
         "check",
         "alert-triangle",
+        "monitor",
+        "sun",
+        "moon",
+        "download",
+        "upload",
     ];
 
     for name in expected_icons {
