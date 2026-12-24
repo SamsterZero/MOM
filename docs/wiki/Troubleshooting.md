@@ -25,4 +25,10 @@
 
 ## Logs & Diagnostics
 
-Mom writes timestamped logs to its application data/log directory and prints warnings to stderr when launched from a terminal (`cargo run`).
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:fca388d6f64531bac76aeb051a73c2af28a19a9f40fbae24a037df4b3a732104 -->
+
+Mom writes timestamped logs to `$XDG_STATE_HOME/mom/mom.log`, or `~/.local/state/mom/mom.log` if `XDG_STATE_HOME` is unset. Mom also prints warnings to stderr when launched from a terminal (`cargo run`).
+
+<!-- /coderabbit-ai-generated:v1 -->
