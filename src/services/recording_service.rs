@@ -327,18 +327,24 @@ impl RecordingService {
     pub fn stop(&mut self, now: Instant) -> Result<(), TransitionError> {
         self.session.begin_finalizing(now)?;
         self.current_segment_mixed = None;
-        if let Some(worker) = self.live_worker.take() {
-            worker.stop();
-        }
+        let live_worker = self.live_worker.take();
         let active = self.active_capture.take();
         let segments = std::mem::take(&mut self.segments);
         let Some(dir) = self.session_dir.clone() else {
+            if let Some(worker) = live_worker {
+                worker.stop();
+            }
             self.session.fail("missing session directory");
             return Ok(());
         };
 
-        self.jobs
-            .spawn_finalize(move || finalize_segments(active, segments, &dir));
+        self.jobs.spawn_finalize(move || {
+            let res = finalize_segments(active, segments, &dir);
+            if let Some(worker) = live_worker {
+                worker.stop();
+            }
+            res
+        });
         Ok(())
     }
 

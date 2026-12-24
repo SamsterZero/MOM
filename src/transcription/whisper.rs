@@ -2,6 +2,9 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static ATTEMPT_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 use serde::Deserialize;
 
@@ -146,18 +149,9 @@ impl TranscriptionEngine for WhisperCliEngine {
             )
         })?;
 
-        let (out_prefix, json_path) = whisper_output_paths(wav_path);
         let use_cpu_first = matches!(options.backend, InferenceBackend::Cpu);
 
-        match run_whisper_attempt(
-            &bin,
-            wav_path,
-            &out_prefix,
-            &json_path,
-            options,
-            use_cpu_first,
-            on_progress,
-        ) {
+        match run_whisper_attempt(&bin, wav_path, options, use_cpu_first, on_progress) {
             Ok((detected_language, segments)) => Ok(TranscriptionOutput {
                 engine_name: if use_cpu_first {
                     "whisper.cpp (cpu)".to_string()
@@ -168,18 +162,11 @@ impl TranscriptionEngine for WhisperCliEngine {
                 segments,
             }),
             Err(err) if should_fallback_to_cpu(options.backend, &err) => {
-                crate::core::logging::warn(&format!(
-                    "whisper.cpp GPU/CUDA inference failed ({err}); falling back to CPU (-ng)"
-                ));
-                let (detected_language, segments) = run_whisper_attempt(
-                    &bin,
-                    wav_path,
-                    &out_prefix,
-                    &json_path,
-                    options,
-                    true,
-                    on_progress,
-                )?;
+                crate::core::logging::warn(
+                    "whisper.cpp GPU/CUDA inference failed; falling back to CPU (-ng)",
+                );
+                let (detected_language, segments) =
+                    run_whisper_attempt(&bin, wav_path, options, true, on_progress)?;
                 Ok(TranscriptionOutput {
                     engine_name: "whisper.cpp (cpu-fallback)".to_string(),
                     detected_language,
@@ -199,12 +186,11 @@ pub fn should_fallback_to_cpu(backend: InferenceBackend, err: &TranscriptionErro
 fn run_whisper_attempt(
     bin: &Path,
     wav_path: &Path,
-    out_prefix: &Path,
-    json_path: &Path,
     options: &TranscriptionOptions,
     use_cpu: bool,
     on_progress: &(dyn Fn(u8) + Send + Sync),
 ) -> Result<(String, Vec<TranscriptSegment>), TranscriptionError> {
+    let (out_prefix, json_path) = unique_whisper_output_paths(wav_path);
     let mut cmd = Command::new(bin);
     cmd.args([
         "-m",
@@ -238,14 +224,14 @@ fn run_whisper_attempt(
 
     let status = child.wait()?;
     if !status.success() {
-        let _ = fs::remove_file(json_path);
+        let _ = fs::remove_file(&json_path);
         return Err(TranscriptionError::InferenceFailed(
             stderr_lines.join("\n").trim().to_string(),
         ));
     }
 
-    let raw = fs::read_to_string(json_path)?;
-    let _ = fs::remove_file(json_path);
+    let raw = fs::read_to_string(&json_path)?;
+    let _ = fs::remove_file(&json_path);
     parse_whisper_json(&raw, &options.language)
 }
 
@@ -276,6 +262,15 @@ impl TranscriptionEngine for MockTranscriptionEngine {
 
 fn whisper_output_paths(wav_path: &Path) -> (PathBuf, PathBuf) {
     let prefix = wav_path.with_extension("whisper_out");
+    let json_path = PathBuf::from(format!("{}.json", prefix.to_string_lossy()));
+    (prefix, json_path)
+}
+
+fn unique_whisper_output_paths(wav_path: &Path) -> (PathBuf, PathBuf) {
+    let seq = ATTEMPT_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let (base_prefix, _) = whisper_output_paths(wav_path);
+    let prefix = PathBuf::from(format!("{}.{pid}.{seq}", base_prefix.to_string_lossy()));
     let json_path = PathBuf::from(format!("{}.json", prefix.to_string_lossy()));
     (prefix, json_path)
 }
