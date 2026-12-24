@@ -147,54 +147,106 @@ impl TranscriptionEngine for WhisperCliEngine {
         })?;
 
         let (out_prefix, json_path) = whisper_output_paths(wav_path);
-        let mut cmd = Command::new(bin);
-        cmd.args([
-            "-m",
-            &options.model_path.to_string_lossy(),
-            "-f",
-            &wav_path.to_string_lossy(),
-            "-l",
-            &options.language,
-            "-pp",
-            "-oj",
-            "-of",
-            &out_prefix.to_string_lossy(),
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-        if matches!(options.backend, InferenceBackend::Cpu) {
-            cmd.arg("-ng");
-        }
+        let use_cpu_first = matches!(options.backend, InferenceBackend::Cpu);
 
-        let mut child = cmd.spawn()?;
-        let mut stderr_lines = Vec::new();
-        if let Some(stderr) = child.stderr.take() {
-            let reader = BufReader::new(stderr);
-            for line in reader.lines().map_while(Result::ok) {
-                if let Some(pct) = parse_progress_line(&line) {
-                    on_progress(pct);
-                }
-                stderr_lines.push(line);
+        match run_whisper_attempt(
+            &bin,
+            wav_path,
+            &out_prefix,
+            &json_path,
+            options,
+            use_cpu_first,
+            on_progress,
+        ) {
+            Ok((detected_language, segments)) => Ok(TranscriptionOutput {
+                engine_name: if use_cpu_first {
+                    "whisper.cpp (cpu)".to_string()
+                } else {
+                    self.name().to_string()
+                },
+                detected_language,
+                segments,
+            }),
+            Err(err) if should_fallback_to_cpu(options.backend, &err) => {
+                crate::core::logging::warn(&format!(
+                    "whisper.cpp GPU/CUDA inference failed ({err}); falling back to CPU (-ng)"
+                ));
+                let (detected_language, segments) = run_whisper_attempt(
+                    &bin,
+                    wav_path,
+                    &out_prefix,
+                    &json_path,
+                    options,
+                    true,
+                    on_progress,
+                )?;
+                Ok(TranscriptionOutput {
+                    engine_name: "whisper.cpp (cpu-fallback)".to_string(),
+                    detected_language,
+                    segments,
+                })
             }
+            Err(err) => Err(err),
         }
-
-        let status = child.wait()?;
-        if !status.success() {
-            return Err(TranscriptionError::InferenceFailed(
-                stderr_lines.join("\n").trim().to_string(),
-            ));
-        }
-
-        let raw = fs::read_to_string(&json_path)?;
-        let _ = fs::remove_file(&json_path);
-
-        let (detected_language, segments) = parse_whisper_json(&raw, &options.language)?;
-        Ok(TranscriptionOutput {
-            engine_name: self.name().to_string(),
-            detected_language,
-            segments,
-        })
     }
+}
+
+pub fn should_fallback_to_cpu(backend: InferenceBackend, err: &TranscriptionError) -> bool {
+    matches!(backend, InferenceBackend::Auto | InferenceBackend::Cuda)
+        && matches!(err, TranscriptionError::InferenceFailed(_))
+}
+
+fn run_whisper_attempt(
+    bin: &Path,
+    wav_path: &Path,
+    out_prefix: &Path,
+    json_path: &Path,
+    options: &TranscriptionOptions,
+    use_cpu: bool,
+    on_progress: &(dyn Fn(u8) + Send + Sync),
+) -> Result<(String, Vec<TranscriptSegment>), TranscriptionError> {
+    let mut cmd = Command::new(bin);
+    cmd.args([
+        "-m",
+        &options.model_path.to_string_lossy(),
+        "-f",
+        &wav_path.to_string_lossy(),
+        "-l",
+        &options.language,
+        "-pp",
+        "-oj",
+        "-of",
+        &out_prefix.to_string_lossy(),
+    ])
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+    if use_cpu {
+        cmd.arg("-ng");
+    }
+
+    let mut child = cmd.spawn()?;
+    let mut stderr_lines = Vec::new();
+    if let Some(stderr) = child.stderr.take() {
+        let reader = BufReader::new(stderr);
+        for line in reader.lines().map_while(Result::ok) {
+            if let Some(pct) = parse_progress_line(&line) {
+                on_progress(pct);
+            }
+            stderr_lines.push(line);
+        }
+    }
+
+    let status = child.wait()?;
+    if !status.success() {
+        let _ = fs::remove_file(json_path);
+        return Err(TranscriptionError::InferenceFailed(
+            stderr_lines.join("\n").trim().to_string(),
+        ));
+    }
+
+    let raw = fs::read_to_string(json_path)?;
+    let _ = fs::remove_file(json_path);
+    parse_whisper_json(&raw, &options.language)
 }
 
 /// Deterministic mock engine for automated tests without a local Whisper model.
@@ -262,5 +314,38 @@ mod tests {
     fn parses_whisper_progress_line() {
         let line = "whisper_print_progress_callback: progress =  45%";
         assert_eq!(parse_progress_line(line), Some(45));
+    }
+
+    #[test]
+    fn parses_hindi_and_marathi_whisper_json_output() {
+        let hindi = r#"{
+            "result": { "language": "hi" },
+            "transcription": [
+                { "offsets": { "from": 0, "to": 2400 }, "text": " नमस्ते, आज की बैठक शुरू करते हैं। " }
+            ]
+        }"#;
+        let (hi_lang, hi_segs) = parse_whisper_json(hindi, "auto").unwrap();
+        assert_eq!(hi_lang, "hi");
+        assert_eq!(hi_segs[0].text, "नमस्ते, आज की बैठक शुरू करते हैं।");
+
+        let marathi = r#"{
+            "result": { "language": "mr" },
+            "transcription": [
+                { "offsets": { "from": 100, "to": 2800 }, "text": " नमस्कार, आपण प्रकल्पाचा आढावा घेऊया. " }
+            ]
+        }"#;
+        let (mr_lang, mr_segs) = parse_whisper_json(marathi, "mr").unwrap();
+        assert_eq!(mr_lang, "mr");
+        assert_eq!(mr_segs[0].text, "नमस्कार, आपण प्रकल्पाचा आढावा घेऊया.");
+    }
+
+    #[test]
+    fn determines_cpu_fallback_by_backend_and_error() {
+        let inf_err = TranscriptionError::InferenceFailed("CUDA error".into());
+        let io_err = TranscriptionError::EngineUnavailable("missing".into());
+        assert!(should_fallback_to_cpu(InferenceBackend::Auto, &inf_err));
+        assert!(should_fallback_to_cpu(InferenceBackend::Cuda, &inf_err));
+        assert!(!should_fallback_to_cpu(InferenceBackend::Cpu, &inf_err));
+        assert!(!should_fallback_to_cpu(InferenceBackend::Auto, &io_err));
     }
 }
