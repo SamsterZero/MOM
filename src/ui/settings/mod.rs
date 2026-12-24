@@ -75,10 +75,22 @@ pub fn open_settings_window(
 
     let mut mic_ids: Vec<Option<String>> = vec![None];
     let mut mic_labels: Vec<String> = vec!["System Default".to_string()];
-    if let Ok(devices) = list_sources() {
-        for dev in devices.into_iter().filter(|d| !d.is_monitor) {
-            mic_labels.push(dev.name.clone());
-            mic_ids.push(Some(dev.name));
+    let mut device_warning: Option<String> = None;
+    match list_sources() {
+        Ok(devices) => {
+            let mics: Vec<_> = devices.into_iter().filter(|d| !d.is_monitor).collect();
+            if mics.is_empty() {
+                device_warning =
+                    Some("No dedicated microphone sources detected; using System Default.".into());
+            }
+            for dev in mics {
+                mic_labels.push(dev.name.clone());
+                mic_ids.push(Some(dev.name));
+            }
+        }
+        Err(err) => {
+            crate::core::logging::warn(&format!("audio device discovery error: {err}"));
+            device_warning = Some(format!("Audio device discovery unavailable: {err}"));
         }
     }
     let mic_strs: Vec<&str> = mic_labels.iter().map(|s| s.as_str()).collect();
@@ -89,6 +101,15 @@ pub fn open_settings_window(
     let mic_dropdown = build_dropdown(&mic_strs, mic_selected);
     add_row(&grid, row, "Microphone device", &mic_dropdown);
     row += 1;
+
+    if let Some(warn_msg) = device_warning {
+        let warn_lbl = Label::new(Some(&warn_msg));
+        warn_lbl.set_halign(gtk4::Align::Start);
+        warn_lbl.set_wrap(true);
+        warn_lbl.add_css_class("dim-label");
+        grid.attach(&warn_lbl, 1, row, 1, 1);
+        row += 1;
+    }
 
     // 2. System audio capture toggle
     let sys_switch = build_switch(current.system_audio_enabled);
@@ -183,6 +204,22 @@ pub fn open_settings_window(
         },
     );
     add_row(&grid, row, "Inference backend", &backend_dropdown);
+    row += 1;
+
+    let cli_found = crate::transcription::whisper::WhisperCliEngine::find_binary(
+        current.whisper_cli_path.as_deref(),
+    )
+    .is_some();
+    let backend_hint_text = if cli_found {
+        "Auto/CUDA automatically falls back to CPU (-ng) if GPU initialization fails."
+    } else {
+        "whisper-cli not found — set the binary path above or install whisper.cpp."
+    };
+    let backend_hint = Label::new(Some(backend_hint_text));
+    backend_hint.set_halign(gtk4::Align::Start);
+    backend_hint.set_wrap(true);
+    backend_hint.add_css_class("dim-label");
+    grid.attach(&backend_hint, 1, row, 1, 1);
     row += 1;
 
     // 10. Live transcription toggle
