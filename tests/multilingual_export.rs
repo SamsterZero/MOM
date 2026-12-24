@@ -100,7 +100,7 @@ fn finalize_pipeline_writes_multilingual_exports_with_cuda_or_cpu_config() {
     ];
 
     for (lang, backend, text) in cases {
-        let dir = std::env::temp_dir().join(format!("mom_phase6_multilingual_{lang}"));
+        let dir = std::env::temp_dir().join(format!("mom_multilingual_{lang}"));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
