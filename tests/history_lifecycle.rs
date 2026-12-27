@@ -122,14 +122,9 @@ fn repeated_startup_recovery_is_idempotent_and_preserves_timestamps() {
             duration_seconds: 0.0,
             status: RecordingStatus::Recording,
             error_message: None,
-            session_dir: sess.clone(),
-            mic_path: None,
-            system_path: None,
-            mixed_path: None,
-            export_paths: vec![],
+            output_dir: sess.clone(),
             retention_policy: RetentionPolicy::KeepAll,
             retention_applied: false,
-            retention_summary: None,
             settings_snapshot_json: r#"{"whisper_model":"small"}"#.into(),
         })
         .unwrap();
@@ -274,14 +269,9 @@ fn pagination_lists_more_than_100_records() {
                 duration_seconds: 1.0,
                 status: RecordingStatus::Completed,
                 error_message: None,
-                session_dir: root.join(format!("rec-{i:03}")),
-                mic_path: None,
-                system_path: None,
-                mixed_path: None,
-                export_paths: vec![],
+                output_dir: root.join(format!("rec-{i:03}")),
                 retention_policy: RetentionPolicy::KeepAll,
                 retention_applied: true,
-                retention_summary: None,
                 settings_snapshot_json: "{}".into(),
             })
             .unwrap();
@@ -296,6 +286,73 @@ fn pagination_lists_more_than_100_records() {
     assert_eq!(p3.len(), 5);
     assert_eq!(p1[0].id, "rec-104");
     assert_eq!(p3[4].id, "rec-000");
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn recording_creation_and_completion_persists_to_store() {
+    let root = std::env::temp_dir().join("mom_p5_create_complete_store");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+
+    let store = RecordingStore::open(&root.join("mom.db")).unwrap();
+    let mut settings = AppSettings {
+        output_dir: root.clone(),
+        mic_enabled: true,
+        system_audio_enabled: true,
+        live_transcription: false,
+        retention_policy: RetentionPolicy::KeepMixedAndTranscript,
+        ..Default::default()
+    };
+    let mut svc = RecordingService::new_synthetic(root.clone()).with_store(store);
+    settings.retention_policy = RetentionPolicy::KeepMixedAndTranscript;
+    svc.update_settings(&settings);
+    svc.set_engine(Arc::new(MockTranscriptionEngine {
+        language: "en".into(),
+        segments: vec![TranscriptSegment {
+            id: "seg-1".into(),
+            start_seconds: 0.0,
+            end_seconds: 0.5,
+            text: "Hello from store lifecycle".into(),
+            language: "en".into(),
+            confidence: Some(0.99),
+            source: AudioSource::Mixed,
+            provisional: false,
+            speaker_id: None,
+        }],
+    }));
+
+    let t0 = Instant::now();
+    svc.start(t0).unwrap();
+    thread::sleep(Duration::from_millis(250));
+    svc.stop(t0 + Duration::from_millis(250)).unwrap();
+
+    for _ in 0..80 {
+        svc.tick(Instant::now());
+        if svc.snapshot(Instant::now()).state == RecordingState::Completed {
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+
+    assert_eq!(
+        svc.snapshot(Instant::now()).state,
+        RecordingState::Completed
+    );
+    let records = svc.store().unwrap().list_recent(10).unwrap();
+    assert_eq!(records.len(), 1);
+    let rec = &records[0];
+    assert_eq!(rec.status, RecordingStatus::Completed);
+    assert!(rec.retention_applied);
+    assert_eq!(
+        rec.retention_policy,
+        RetentionPolicy::KeepMixedAndTranscript
+    );
+    assert!(rec.existing_mixed_path().is_some());
+    assert!(rec.existing_mic_path().is_none());
+    assert!(rec.existing_system_path().is_none());
+    assert!(rec.transcript_json_path().exists());
 
     let _ = fs::remove_dir_all(&root);
 }

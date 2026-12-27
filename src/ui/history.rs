@@ -12,6 +12,7 @@ use gtk4::{
 
 use crate::services::recording_service::RecordingService;
 use crate::storage::database::{RecordingRecord, RecordingStatus};
+use crate::storage::settings::RetentionPolicy;
 use crate::ui::components::icons;
 
 const PAGE_SIZE: usize = 50;
@@ -67,10 +68,7 @@ pub fn status_display_label(status: RecordingStatus) -> &'static str {
 }
 
 pub fn has_usable_transcript(rec: &RecordingRecord) -> bool {
-    rec.export_paths
-        .iter()
-        .any(|p| p.extension().and_then(|e| e.to_str()) == Some("json") && p.exists())
-        || rec.session_dir.join("transcript.json").exists()
+    rec.transcript_json_path().exists()
 }
 
 fn parse_datetime_in_tz(started_at: &str, tz: &glib::TimeZone) -> Option<glib::DateTime> {
@@ -399,12 +397,19 @@ fn build_history_row(
     }
     info.append(&header_row);
 
-    let retention_txt = if let Some(summary) = rec.retention_summary.as_deref() {
-        summary.to_string()
-    } else if rec.status == RecordingStatus::Completed && !rec.retention_applied {
-        "retention pending".to_string()
+    let retention_txt = if rec.status == RecordingStatus::Completed {
+        if !rec.retention_applied {
+            "retention pending"
+        } else {
+            match rec.retention_policy {
+                RetentionPolicy::KeepAll => "kept all audio tracks and transcript",
+                RetentionPolicy::KeepMixedAndTranscript => "kept mixed audio and transcript",
+                RetentionPolicy::KeepTranscriptOnly => "kept transcript only",
+                RetentionPolicy::KeepAudioOnly => "kept audio only",
+            }
+        }
     } else {
-        "audio preserved".to_string()
+        "audio preserved"
     };
     let detail = rec
         .error_message
@@ -418,11 +423,11 @@ fn build_history_row(
     sub.add_css_class("dim-label");
     info.append(&sub);
 
-    if rec.session_dir.exists() {
+    if rec.output_dir.exists() {
         info.set_tooltip_text(Some("Click to open recording folder"));
         info.set_cursor_from_name(Some("pointer"));
         let click = GestureClick::new();
-        let dir_path = rec.session_dir.clone();
+        let dir_path = rec.output_dir.clone();
         click.connect_released(move |_, _, _, _| open_path_with_system(&dir_path));
         info.add_controller(click);
     }
@@ -461,7 +466,7 @@ fn build_history_row(
             | RecordingStatus::TranscriptionFailed
             | RecordingStatus::ExportFailed
             | RecordingStatus::Failed
-    ) && rec.mixed_path.as_ref().is_some_and(|p| p.exists())
+    ) && rec.mixed_wav_path().exists()
     {
         let retry_btn = icons::icon_button("rotate-cw", "Retry transcription", is_dark);
         let svc_ref = Rc::clone(service);
@@ -514,14 +519,9 @@ mod tests {
             duration_seconds: 10.0,
             status,
             error_message: None,
-            session_dir: PathBuf::from("/tmp"),
-            mic_path: None,
-            system_path: None,
-            mixed_path: None,
-            export_paths: vec![],
+            output_dir: PathBuf::from("/tmp"),
             retention_policy: RetentionPolicy::KeepAll,
             retention_applied: false,
-            retention_summary: None,
             settings_snapshot_json: "{}".into(),
         }
     }

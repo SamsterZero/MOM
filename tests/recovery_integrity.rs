@@ -48,10 +48,9 @@ fn db_failure_before_cleanup_preserves_all_audio() {
         RecordingStatus::Transcribing,
     );
 
-    let err = complete_and_apply_retention_with(&mut rec, vec![json], |_| {
-        Err("simulated disk full".to_string())
-    })
-    .unwrap_err();
+    let err =
+        complete_and_apply_retention_with(&mut rec, |_| Err("simulated disk full".to_string()))
+            .unwrap_err();
     assert!(err.contains("simulated disk full"));
     assert!(mix.exists(), "audio must not be deleted if pre-save fails");
     assert!(!rec.retention_applied);
@@ -86,7 +85,7 @@ fn db_failure_after_cleanup_is_reconciled_on_startup() {
     );
 
     let mut save_calls = 0usize;
-    let warn = complete_and_apply_retention_with(&mut rec, vec![json], |r| {
+    let warn = complete_and_apply_retention_with(&mut rec, |r| {
         save_calls += 1;
         if save_calls == 1 {
             store.upsert(r)
@@ -103,7 +102,7 @@ fn db_failure_after_cleanup_is_reconciled_on_startup() {
     let stale = store.get(&rec.id).unwrap().unwrap();
     assert_eq!(stale.status, RecordingStatus::Completed);
     assert!(!stale.retention_applied);
-    assert!(stale.mixed_path.is_some());
+    assert!(stale.existing_mixed_path().is_none());
 
     // Simulate next startup reconciliation.
     let reconciled = reconcile_store_records(&store).unwrap();
@@ -112,7 +111,7 @@ fn db_failure_after_cleanup_is_reconciled_on_startup() {
     let fixed = store.get(&rec.id).unwrap().unwrap();
     assert_eq!(fixed.status, RecordingStatus::Completed);
     assert!(fixed.retention_applied);
-    assert!(fixed.mixed_path.is_none());
+    assert!(fixed.existing_mixed_path().is_none());
 
     // Reconciliation must be idempotent.
     assert_eq!(reconcile_store_records(&store).unwrap(), 0);
@@ -140,14 +139,9 @@ fn recovers_interrupted_records_older_than_latest_100_and_handles_missing_audio(
         duration_seconds: 10.0,
         status: RecordingStatus::Transcribing,
         error_message: None,
-        session_dir: rec_dir_1,
-        mic_path: None,
-        system_path: None,
-        mixed_path: Some(mix_1),
-        export_paths: vec![],
+        output_dir: rec_dir_1,
         retention_policy: RetentionPolicy::KeepAll,
         retention_applied: false,
-        retention_summary: None,
         settings_snapshot_json: "{}".into(),
     };
     store.upsert(&old_transcribing).unwrap();
@@ -159,14 +153,9 @@ fn recovers_interrupted_records_older_than_latest_100_and_handles_missing_audio(
         duration_seconds: 0.0,
         status: RecordingStatus::Recording,
         error_message: None,
-        session_dir: dir.join("nonexistent_dir"),
-        mic_path: None,
-        system_path: None,
-        mixed_path: Some(dir.join("nonexistent_dir/mixed.wav")),
-        export_paths: vec![],
+        output_dir: dir.join("nonexistent_dir"),
         retention_policy: RetentionPolicy::KeepAll,
         retention_applied: false,
-        retention_summary: None,
         settings_snapshot_json: "{}".into(),
     };
     store.upsert(&old_recording_missing_audio).unwrap();
@@ -180,14 +169,9 @@ fn recovers_interrupted_records_older_than_latest_100_and_handles_missing_audio(
             duration_seconds: 5.0,
             status: RecordingStatus::Completed,
             error_message: None,
-            session_dir: dir.join(format!("newer_{i:03}")),
-            mic_path: None,
-            system_path: None,
-            mixed_path: None,
-            export_paths: vec![],
+            output_dir: dir.join(format!("newer_{i:03}")),
             retention_policy: RetentionPolicy::KeepAll,
             retention_applied: true,
-            retention_summary: Some("kept all".into()),
             settings_snapshot_json: "{}".into(),
         };
         store.upsert(&r).unwrap();
@@ -198,12 +182,12 @@ fn recovers_interrupted_records_older_than_latest_100_and_handles_missing_audio(
 
     let r1 = store.get("old-transcribing").unwrap().unwrap();
     assert_eq!(r1.status, RecordingStatus::Interrupted);
-    assert!(r1.mixed_path.is_some());
+    assert!(r1.existing_mixed_path().is_some());
     assert!(r1.error_message.unwrap().contains("ready to retry"));
 
     let r2 = store.get("old-recording-missing").unwrap().unwrap();
     assert_eq!(r2.status, RecordingStatus::Interrupted);
-    assert!(r2.mixed_path.is_none());
+    assert!(r2.existing_mixed_path().is_none());
     assert!(r2.error_message.unwrap().contains("mixed audio missing"));
 
     // Idempotent on repeated startup.

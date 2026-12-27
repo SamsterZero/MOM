@@ -10,10 +10,22 @@ use crate::storage::database::{RecordingRecord, RecordingStatus, RecordingStore}
 use crate::storage::retention::apply_retention_policy;
 
 pub fn unique_recording_id(dir: &Path) -> String {
-    dir.canonicalize()
+    let normalized = dir
+        .canonicalize()
         .unwrap_or_else(|_| dir.to_path_buf())
         .to_string_lossy()
-        .into_owned()
+        .into_owned();
+    // Deterministic 128-bit FNV-1a (two independent 64-bit passes) so IDs are
+    // opaque, collision-resistant, and never store filesystem paths.
+    let mut h1: u64 = 0xcbf29ce484222325;
+    let mut h2: u64 = 0x84222325cbf29ce4;
+    for &b in normalized.as_bytes() {
+        h1 ^= u64::from(b);
+        h1 = h1.wrapping_mul(0x100000001b3);
+        h2 = h2.wrapping_mul(0x100000001b3);
+        h2 ^= u64::from(b);
+    }
+    format!("rec_{h1:016x}{h2:016x}")
 }
 
 fn snapshot_json(cfg: &TranscribeJobConfig) -> String {
@@ -44,14 +56,9 @@ pub fn build_active_record(
         duration_seconds: 0.0,
         status,
         error_message: None,
-        session_dir: dir.to_path_buf(),
-        mic_path: None,
-        system_path: None,
-        mixed_path: None,
-        export_paths: Vec::new(),
+        output_dir: dir.to_path_buf(),
         retention_policy: cfg.retention_policy,
         retention_applied: false,
-        retention_summary: None,
         settings_snapshot_json: snapshot_json(cfg),
     }
 }
@@ -67,14 +74,11 @@ pub fn build_record(
     rec.duration_seconds = inspect_wav(&artifacts.mixed_path)
         .map(|w| w.duration_seconds)
         .unwrap_or(0.0);
-    rec.mic_path = artifacts.mic_path.clone();
-    rec.system_path = artifacts.system_path.clone();
-    rec.mixed_path = Some(artifacts.mixed_path.clone());
     rec
 }
 
 /// Persists a recording or finalization failure while preserving original timestamps,
-/// metadata, and any partial audio/segment paths present on disk.
+/// metadata, and any partial audio/segment duration present on disk.
 pub fn persist_failed_session(
     store: Option<&RecordingStore>,
     dir: &Path,
@@ -85,42 +89,31 @@ pub fn persist_failed_session(
 ) -> Result<RecordingRecord, String> {
     let mut rec = existing
         .cloned()
-        .or_else(|| store.and_then(|db| db.get(&unique_recording_id(dir)).ok().flatten()))
+        .or_else(|| {
+            store.and_then(|db| {
+                db.get(&unique_recording_id(dir))
+                    .ok()
+                    .flatten()
+                    .or_else(|| db.get_by_output_dir(dir).ok().flatten())
+            })
+        })
         .unwrap_or_else(|| build_active_record(dir, started_at, cfg, RecordingStatus::Failed));
 
     // Preserve original started_at, title, and settings_snapshot_json.
-    populate_existing_audio_paths(&mut rec);
+    refresh_duration_from_disk(&mut rec);
     rec.status = RecordingStatus::Failed;
     rec.error_message = Some(error.to_string());
     save_record(store, &rec)?;
     Ok(rec)
 }
 
-fn populate_existing_audio_paths(rec: &mut RecordingRecord) {
-    let dir = &rec.session_dir;
-    let mic = dir.join("mic.wav");
-    let sys = dir.join("system.wav");
-    let mix = dir.join("mixed.wav");
-    if mic.exists() {
-        rec.mic_path = Some(mic);
-    }
-    if sys.exists() {
-        rec.system_path = Some(sys);
-    }
-    if mix.exists() {
-        rec.mixed_path = Some(mix.clone());
-        if rec.duration_seconds <= 0.0
-            && let Ok(info) = inspect_wav(&mix)
-        {
-            rec.duration_seconds = info.duration_seconds;
-        }
-    } else if rec.mic_path.is_none()
-        && rec.system_path.is_none()
-        && let Some(first_seg) = collect_segments(dir).into_iter().next()
+fn refresh_duration_from_disk(rec: &mut RecordingRecord) {
+    let mix = rec.mixed_wav_path();
+    if mix.exists()
+        && rec.duration_seconds <= 0.0
+        && let Ok(info) = inspect_wav(&mix)
     {
-        rec.mic_path = first_seg.mic_path;
-        rec.system_path = first_seg.system_path;
-        rec.mixed_path = Some(first_seg.mixed_path);
+        rec.duration_seconds = info.duration_seconds;
     }
 }
 
@@ -133,7 +126,12 @@ pub fn register_recovered_session(
     cfg: &TranscribeJobConfig,
 ) -> Result<RecordingRecord, String> {
     let id = unique_recording_id(dir);
-    let existing = store.and_then(|db| db.get(&id).ok().flatten());
+    let existing = store.and_then(|db| {
+        db.get(&id)
+            .ok()
+            .flatten()
+            .or_else(|| db.get_by_output_dir(dir).ok().flatten())
+    });
     let artifacts = CaptureArtifacts {
         mic_path: dir.join("mic.wav").exists().then(|| dir.join("mic.wav")),
         system_path: dir
@@ -144,18 +142,7 @@ pub fn register_recovered_session(
     };
 
     let rec = if let Some(mut old) = existing {
-        old.mic_path = artifacts.mic_path;
-        old.system_path = artifacts.system_path;
-        old.mixed_path = artifacts
-            .mixed_path
-            .exists()
-            .then_some(artifacts.mixed_path);
-        if old.duration_seconds <= 0.0
-            && let Some(mix) = old.mixed_path.as_ref()
-            && let Ok(info) = inspect_wav(mix)
-        {
-            old.duration_seconds = info.duration_seconds;
-        }
+        refresh_duration_from_disk(&mut old);
         if matches!(
             old.status,
             RecordingStatus::Recording
@@ -192,28 +179,16 @@ pub fn save_record(store: Option<&RecordingStore>, record: &RecordingRecord) -> 
     db.upsert(record)
 }
 
-/// Deletes a recording's SQLite entry as well as its session directory and any tracked files.
+/// Deletes a recording's SQLite entry as well as its output directory and contained files.
 pub fn delete_recording_and_files(
     store: Option<&RecordingStore>,
     record: &RecordingRecord,
 ) -> Result<(), String> {
-    for path in record
-        .mic_path
-        .iter()
-        .chain(record.system_path.iter())
-        .chain(record.mixed_path.iter())
-        .chain(record.export_paths.iter())
-    {
-        if path.exists() {
-            fs::remove_file(path)
-                .map_err(|e| format!("failed to remove {}: {e}", path.display()))?;
-        }
-    }
-    if record.session_dir.exists() {
-        fs::remove_dir_all(&record.session_dir).map_err(|e| {
+    if record.output_dir.exists() {
+        fs::remove_dir_all(&record.output_dir).map_err(|e| {
             format!(
                 "failed to remove recording folder {}: {e}",
-                record.session_dir.display()
+                record.output_dir.display()
             )
         })?;
     }
@@ -224,19 +199,17 @@ pub fn delete_recording_and_files(
 }
 
 /// Persists the `Completed` record *before* running destructive retention, then
-/// persists the post-cleanup paths and `retention_applied` status.
+/// persists the post-cleanup `retention_applied` status.
 pub fn complete_and_apply_retention(
     store: Option<&RecordingStore>,
     record: &mut RecordingRecord,
-    exports: Vec<std::path::PathBuf>,
 ) -> Result<Option<String>, String> {
-    complete_and_apply_retention_with(record, exports, |rec| save_record(store, rec))
+    complete_and_apply_retention_with(record, |rec| save_record(store, rec))
 }
 
 /// Testable implementation of two-phase retention persistence.
 pub fn complete_and_apply_retention_with<F>(
     record: &mut RecordingRecord,
-    exports: Vec<std::path::PathBuf>,
     mut save_fn: F,
 ) -> Result<Option<String>, String>
 where
@@ -244,7 +217,6 @@ where
 {
     record.status = RecordingStatus::Completed;
     record.error_message = None;
-    record.export_paths = exports;
 
     // Require durable persistence of Completed state before deleting any files.
     save_fn(record)?;
@@ -261,19 +233,6 @@ where
     Ok((!warnings.is_empty()).then(|| warnings.join("; ")))
 }
 
-fn reconcile_paths_with_fs(rec: &mut RecordingRecord) {
-    if rec.mic_path.as_ref().is_some_and(|p| !p.exists()) {
-        rec.mic_path = None;
-    }
-    if rec.system_path.as_ref().is_some_and(|p| !p.exists()) {
-        rec.system_path = None;
-    }
-    if rec.mixed_path.as_ref().is_some_and(|p| !p.exists()) {
-        rec.mixed_path = None;
-    }
-    rec.export_paths.retain(|p| p.exists());
-}
-
 /// Reconciles all interrupted (`recording`/`transcribing`) and pending-retention
 /// (`completed` with `retention_applied = false`) records in `store`.
 pub fn reconcile_store_records(store: &RecordingStore) -> Result<usize, String> {
@@ -284,12 +243,12 @@ pub fn reconcile_store_records(store: &RecordingStore) -> Result<usize, String> 
         match rec.status {
             RecordingStatus::Recording | RecordingStatus::Transcribing => {
                 let phase = rec.status.as_str();
-                if !rec.session_dir.join("mixed.wav").exists() {
-                    let segments = collect_segments(&rec.session_dir);
+                if !rec.mixed_wav_path().exists() {
+                    let segments = collect_segments(&rec.output_dir);
                     if !segments.is_empty()
-                        && finalize_segments(None, segments, &rec.session_dir).is_ok()
+                        && finalize_segments(None, segments, &rec.output_dir).is_ok()
                     {
-                        populate_existing_audio_paths(&mut rec);
+                        refresh_duration_from_disk(&mut rec);
                         rec.status = RecordingStatus::Recovered;
                         rec.error_message =
                             Some("Interrupted recording recovered; ready to transcribe".into());
@@ -298,9 +257,8 @@ pub fn reconcile_store_records(store: &RecordingStore) -> Result<usize, String> 
                         continue;
                     }
                 }
-                reconcile_paths_with_fs(&mut rec);
                 rec.status = RecordingStatus::Interrupted;
-                rec.error_message = Some(if rec.mixed_path.is_some() {
+                rec.error_message = Some(if rec.mixed_wav_path().exists() {
                     format!("Interrupted during {phase}; ready to retry")
                 } else {
                     format!("Interrupted during {phase}; mixed audio missing — cannot retry")
@@ -309,7 +267,6 @@ pub fn reconcile_store_records(store: &RecordingStore) -> Result<usize, String> 
                 reconciled += 1;
             }
             RecordingStatus::Completed if !rec.retention_applied => {
-                reconcile_paths_with_fs(&mut rec);
                 let _ = apply_retention_policy(&mut rec);
                 store.upsert(&rec)?;
                 reconciled += 1;
@@ -328,10 +285,16 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn distinct_output_dirs_produce_distinct_ids() {
+    fn distinct_output_dirs_produce_distinct_ids_without_paths() {
         let a = Path::new("/tmp/out_a/meeting");
         let b = Path::new("/tmp/out_b/meeting");
-        assert_ne!(unique_recording_id(a), unique_recording_id(b));
+        let id_a = unique_recording_id(a);
+        let id_b = unique_recording_id(b);
+        assert_ne!(id_a, id_b);
+        assert!(id_a.starts_with("rec_"));
+        assert!(!id_a.contains('/'));
+        assert!(!id_a.contains('\\'));
+        assert!(!id_a.contains("meeting"));
     }
 
     #[test]
@@ -367,7 +330,7 @@ mod tests {
             RecordingStatus::Transcribing,
         );
 
-        let err = complete_and_apply_retention(None, &mut rec, vec![]).unwrap_err();
+        let err = complete_and_apply_retention(None, &mut rec).unwrap_err();
         assert!(err.contains("unavailable"));
         assert!(mix.exists(), "audio must not be deleted when save fails");
         assert!(!rec.retention_applied);
@@ -404,14 +367,13 @@ mod tests {
             system_path: None,
             mixed_path: mix,
         };
-        let mut rec = build_record(
+        let rec = build_record(
             &sess,
             "2026-12-24T00:00:00Z",
             &artifacts,
             &cfg,
             RecordingStatus::Completed,
         );
-        rec.export_paths = vec![txt];
         store.upsert(&rec).unwrap();
 
         delete_recording_and_files(Some(&store), &rec).unwrap();
