@@ -10,7 +10,8 @@ Local-first Linux meeting audio capture and transcription utility built with **R
 - **Phase 3 (Offline Transcription & Exports):** Complete — local `whisper.cpp` (`whisper-cli`) transcription, versioned JSON (`1.0`), Markdown, TXT, and SRT exporters, crash-recovered segment merging, transcription retry, and safe shutdown.
 - **Phase 3.2 (Real-Hardware Validation):** Complete — all 8 hardware checks verified on Fedora 45, KDE Wayland, and PipeWire ([phase-3.2-validation.md](docs/development/phase-3.2-validation.md)).
 - **Phase 4 (Model Management & Live Transcription):** Complete — configurable `whisper-cli` path, GGML model validation/download/import in Settings, bounded live-transcription worker with overlapping chunk reconciliation, and live transcription progress reporting.
-- **Phase 5–6 (History, Retention, Acceleration & Packaging):** Planned — SQLite recording library, retention policy enforcement, optional CUDA/native FFI, and Fedora packaging ([whisperbar-coding-agent-spec.md](docs/specifications/whisperbar-coding-agent-spec.md)).
+- **Phase 5 (History & Retention):** Complete — SQLite recording library, retention policy enforcement, startup crash reconciliation, transcription/export retry, and searchable History window.
+- **Phase 6 (Acceleration & Polish):** Complete — CUDA-to-CPU automatic fallback, multilingual (`en`/`hi`/`mr`) verification, improved device/backend status feedback, and Fedora packaging & E2E testing docs ([fedora.md](docs/packaging/fedora.md)).
 
 ## Running
 
@@ -38,3 +39,10 @@ cargo clippy --offline --all-targets -- -D warnings
 cargo test --offline
 cargo build --offline
 ```
+
+## Documentation & Wiki
+
+- **[Wiki Home](docs/wiki/Home.md)** — Getting Started, Transcription & Models, History & Retention, and Troubleshooting.
+- **[Architecture Overview](docs/architecture/overview.md)** — Module breakdown, audio/transcription pipeline, and data flow.
+- **[Fedora Packaging & E2E Testing](docs/packaging/fedora.md)** — System dependencies, CPU/CUDA `whisper.cpp` setup, and manual verification checklist.
+- **[Coding Agent Specification](docs/specifications/whisperbar-coding-agent-spec.md)** — Full design and quality requirements.

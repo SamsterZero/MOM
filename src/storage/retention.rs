@@ -1,17 +1,9 @@
-use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::core::logging;
-use crate::storage::database::{RecordingRecord, RecordingStatus};
+use crate::storage::database::{RecordingRecord, RecordingStatus, TRANSCRIPT_FILENAMES};
 use crate::storage::settings::RetentionPolicy;
-
-const TRANSCRIPT_FILENAMES: &[&str] = &[
-    "transcript.json",
-    "transcript.md",
-    "transcript.txt",
-    "transcript.srt",
-];
 
 /// Applies `record.retention_policy` ONLY after successful final transcription & export.
 ///
@@ -29,68 +21,26 @@ pub fn apply_retention_policy(record: &mut RecordingRecord) -> Result<Vec<PathBu
     let mut failures = Vec::new();
 
     match record.retention_policy {
-        RetentionPolicy::KeepAll => {
-            record.retention_summary = Some("kept all audio tracks and transcript".into());
-        }
+        RetentionPolicy::KeepAll => {}
         RetentionPolicy::KeepMixedAndTranscript => {
-            remove_opt_path(&mut record.mic_path, &mut deleted, &mut failures);
-            remove_opt_path(&mut record.system_path, &mut deleted, &mut failures);
-            record.retention_summary = Some(format!(
-                "kept mixed audio and transcript; removed {} source track(s)",
-                deleted.len()
-            ));
+            remove_if_exists(&record.mic_wav_path(), &mut deleted, &mut failures);
+            remove_if_exists(&record.system_wav_path(), &mut deleted, &mut failures);
         }
         RetentionPolicy::KeepTranscriptOnly => {
-            remove_opt_path(&mut record.mic_path, &mut deleted, &mut failures);
-            remove_opt_path(&mut record.system_path, &mut deleted, &mut failures);
-            remove_opt_path(&mut record.mixed_path, &mut deleted, &mut failures);
-            record.retention_summary = Some(format!(
-                "kept transcript only; removed {} audio file(s)",
-                deleted.len()
-            ));
+            remove_if_exists(&record.mic_wav_path(), &mut deleted, &mut failures);
+            remove_if_exists(&record.system_wav_path(), &mut deleted, &mut failures);
+            remove_if_exists(&record.mixed_wav_path(), &mut deleted, &mut failures);
         }
         RetentionPolicy::KeepAudioOnly => {
-            let mut candidates: BTreeSet<PathBuf> = record.export_paths.iter().cloned().collect();
             for name in TRANSCRIPT_FILENAMES {
-                let p = record.session_dir.join(name);
-                if p.exists() {
-                    candidates.insert(p);
-                }
+                let p = record.output_dir.join(name);
+                remove_if_exists(&p, &mut deleted, &mut failures);
             }
-
-            let mut remaining = Vec::new();
-            for p in candidates {
-                if p.exists() {
-                    match fs::remove_file(&p) {
-                        Ok(()) => {
-                            deleted.push(p);
-                        }
-                        Err(err) => {
-                            logging::warn(&format!(
-                                "retention cleanup failed for {}: {err}",
-                                p.display()
-                            ));
-                            failures.push(format!("{}: {err}", p.display()));
-                            remaining.push(p);
-                        }
-                    }
-                }
-            }
-            record.export_paths = remaining;
-            record.retention_summary = Some(format!(
-                "kept audio only; removed {} transcript file(s)",
-                deleted.len()
-            ));
         }
     }
 
     if !failures.is_empty() {
         record.retention_applied = false;
-        record.retention_summary = Some(format!(
-            "retention cleanup incomplete ({} failure(s)); removed {} file(s)",
-            failures.len(),
-            deleted.len()
-        ));
         return Err(format!(
             "retention cleanup failed for: {}",
             failures.join("; ")
@@ -101,28 +51,17 @@ pub fn apply_retention_policy(record: &mut RecordingRecord) -> Result<Vec<PathBu
     Ok(deleted)
 }
 
-fn remove_opt_path(
-    slot: &mut Option<PathBuf>,
-    deleted: &mut Vec<PathBuf>,
-    failures: &mut Vec<String>,
-) {
-    if let Some(path) = slot.as_ref() {
-        if path.exists() {
-            match fs::remove_file(path) {
-                Ok(()) => {
-                    deleted.push(path.clone());
-                    *slot = None;
-                }
-                Err(err) => {
-                    logging::warn(&format!(
-                        "retention cleanup failed for {}: {err}",
-                        path.display()
-                    ));
-                    failures.push(format!("{}: {err}", path.display()));
-                }
+fn remove_if_exists(path: &Path, deleted: &mut Vec<PathBuf>, failures: &mut Vec<String>) {
+    if path.exists() {
+        match fs::remove_file(path) {
+            Ok(()) => deleted.push(path.to_path_buf()),
+            Err(err) => {
+                logging::warn(&format!(
+                    "retention cleanup failed for {}: {err}",
+                    path.display()
+                ));
+                failures.push(format!("{}: {err}", path.display()));
             }
-        } else {
-            *slot = None;
         }
     }
 }
@@ -133,7 +72,7 @@ mod tests {
     use std::env;
 
     fn make_record(
-        dir: &std::path::Path,
+        dir: &Path,
         status: RecordingStatus,
         policy: RetentionPolicy,
     ) -> RecordingRecord {
@@ -154,14 +93,9 @@ mod tests {
             duration_seconds: 5.0,
             status,
             error_message: None,
-            session_dir: dir.to_path_buf(),
-            mic_path: Some(mic),
-            system_path: Some(sys),
-            mixed_path: Some(mix),
-            export_paths: vec![json],
+            output_dir: dir.to_path_buf(),
             retention_policy: policy,
             retention_applied: false,
-            retention_summary: None,
             settings_snapshot_json: "{}".into(),
         }
     }
@@ -178,7 +112,7 @@ mod tests {
 
         let err = apply_retention_policy(&mut rec).unwrap_err();
         assert!(err.contains("completed"));
-        assert!(rec.mixed_path.as_ref().unwrap().exists());
+        assert!(rec.mixed_wav_path().exists());
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -231,7 +165,6 @@ mod tests {
             RecordingStatus::Completed,
             RetentionPolicy::KeepAudioOnly,
         );
-        // Simulate an earlier failed attempt leaving a transcript.md not listed in export_paths.
         let leftover_md = dir.join("transcript.md");
         fs::write(&leftover_md, b"# leftover").unwrap();
 
@@ -255,7 +188,7 @@ mod tests {
             RetentionPolicy::KeepTranscriptOnly,
         );
         // Replace mic.wav with a non-empty directory so fs::remove_file fails reliably.
-        let mic = rec.mic_path.clone().unwrap();
+        let mic = rec.mic_wav_path();
         fs::remove_file(&mic).unwrap();
         fs::create_dir_all(&mic).unwrap();
         fs::write(mic.join("nested"), b"1").unwrap();

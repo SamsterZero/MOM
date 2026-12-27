@@ -18,5 +18,10 @@
         <file alias="scalable/actions/trash-2-symbolic.svg">icons/trash-2.svg</file>
         <file alias="scalable/actions/check-symbolic.svg">icons/check.svg</file>
         <file alias="scalable/actions/alert-triangle-symbolic.svg">icons/alert-triangle.svg</file>
+        <file alias="scalable/actions/monitor-symbolic.svg">icons/monitor.svg</file>
+        <file alias="scalable/actions/sun-symbolic.svg">icons/sun.svg</file>
+        <file alias="scalable/actions/moon-symbolic.svg">icons/moon.svg</file>
+        <file alias="scalable/actions/download-symbolic.svg">icons/download.svg</file>
+        <file alias="scalable/actions/upload-symbolic.svg">icons/upload.svg</file>
     </gresource>
 </gresources>

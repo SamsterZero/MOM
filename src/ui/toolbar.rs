@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -121,29 +121,33 @@ pub fn build_toolbar_window(
     retry_btn.set_visible(false);
     root.append(&retry_btn);
 
-    // Compact Mic & System audio activity indicators
+    // Compact Mic & System audio toggle buttons + activity bars
     let meters_box = GtkBox::new(Orientation::Vertical, 2);
     meters_box.set_valign(Align::Center);
     meters_box.add_css_class("mom-meter-muted");
 
     let mic_row = GtkBox::new(Orientation::Horizontal, 4);
-    let mic_icon = icons::action_sized("mic", 12, glass_fg);
-    mic_icon.add_css_class("mom-meter-icon");
-    mic_icon.set_tooltip_text(Some("Microphone activity"));
+    mic_row.set_valign(Align::Center);
+    let mic_btn = icons::icon_button("mic", "Microphone: On (click to turn off)", true);
+    mic_btn.set_size_request(18, 18);
+    mic_btn.set_child(Some(&icons::action_sized("mic", 11, glass_fg)));
+    mic_btn.add_css_class("mom-meter-icon-btn");
     let mic_bar = ProgressBar::new();
     mic_bar.add_css_class("mom-meter");
     mic_bar.set_valign(Align::Center);
-    mic_row.append(&mic_icon);
+    mic_row.append(&mic_btn);
     mic_row.append(&mic_bar);
 
     let sys_row = GtkBox::new(Orientation::Horizontal, 4);
-    let sys_icon = icons::action_sized("volume-2", 12, glass_fg);
-    sys_icon.add_css_class("mom-meter-icon");
-    sys_icon.set_tooltip_text(Some("System audio activity"));
+    sys_row.set_valign(Align::Center);
+    let sys_btn = icons::icon_button("volume-2", "System audio: On (click to turn off)", true);
+    sys_btn.set_size_request(18, 18);
+    sys_btn.set_child(Some(&icons::action_sized("volume-2", 11, glass_fg)));
+    sys_btn.add_css_class("mom-meter-icon-btn");
     let sys_bar = ProgressBar::new();
     sys_bar.add_css_class("mom-meter");
     sys_bar.set_valign(Align::Center);
-    sys_row.append(&sys_icon);
+    sys_row.append(&sys_btn);
     sys_row.append(&sys_bar);
 
     meters_box.append(&mic_row);
@@ -241,6 +245,28 @@ pub fn build_toolbar_window(
         });
     }
 
+    let transient_notice: Rc<RefCell<Option<(String, Instant)>>> = Rc::new(RefCell::new(None));
+
+    // Wire Mic & System meter toggle buttons
+    {
+        let settings = Rc::clone(&settings);
+        let service = Rc::clone(&service);
+        let config_path = config_path.clone();
+        let notice = Rc::clone(&transient_notice);
+        mic_btn.connect_clicked(move |_| {
+            try_toggle_audio_source(true, &settings, &service, &config_path, &notice);
+        });
+    }
+    {
+        let settings = Rc::clone(&settings);
+        let service = Rc::clone(&service);
+        let config_path = config_path.clone();
+        let notice = Rc::clone(&transient_notice);
+        sys_btn.connect_clicked(move |_| {
+            try_toggle_audio_source(false, &settings, &service, &config_path, &notice);
+        });
+    }
+
     // Wire History button
     {
         let parent = window.clone();
@@ -281,6 +307,9 @@ pub fn build_toolbar_window(
     let mut prev_tooltip: Option<String> = None;
     let mut prev_can_retry = false;
     let mut meters_cleared = true;
+    let mut prev_mic_state: Option<(bool, bool)> = None;
+    let mut prev_sys_state: Option<(bool, bool)> = None;
+    let mut prev_notice_active = false;
 
     glib::timeout_add_local(Duration::from_millis(100), move || {
         let _keep_tray_alive = &tray_handle;
@@ -290,6 +319,7 @@ pub fn build_toolbar_window(
         let snap = svc.snapshot(now);
         drop(svc);
 
+        let capture_active = is_capture_active(&snap.state);
         let (show_meters, mic_enabled, sys_enabled) = {
             let s = settings.borrow();
             (s.show_audio_meters, s.mic_enabled, s.system_audio_enabled)
@@ -297,21 +327,25 @@ pub fn build_toolbar_window(
         if meters_box.is_visible() != show_meters {
             meters_box.set_visible(show_meters);
         }
-        if show_meters {
-            if mic_enabled {
-                mic_row.remove_css_class("mom-meter-disabled");
-                mic_icon.set_tooltip_text(Some("Microphone activity"));
-            } else {
-                mic_row.add_css_class("mom-meter-disabled");
-                mic_icon.set_tooltip_text(Some("Microphone disabled"));
-            }
-            if sys_enabled {
-                sys_row.remove_css_class("mom-meter-disabled");
-                sys_icon.set_tooltip_text(Some("System audio activity"));
-            } else {
-                sys_row.add_css_class("mom-meter-disabled");
-                sys_icon.set_tooltip_text(Some("System audio disabled"));
-            }
+        if prev_mic_state != Some((mic_enabled, capture_active)) {
+            sync_source_button(
+                &mic_btn,
+                &mic_row,
+                "Microphone",
+                mic_enabled,
+                capture_active,
+            );
+            prev_mic_state = Some((mic_enabled, capture_active));
+        }
+        if prev_sys_state != Some((sys_enabled, capture_active)) {
+            sync_source_button(
+                &sys_btn,
+                &sys_row,
+                "System audio",
+                sys_enabled,
+                capture_active,
+            );
+            prev_sys_state = Some((sys_enabled, capture_active));
         }
 
         let formatted_time = format_duration(snap.audio_elapsed);
@@ -332,8 +366,20 @@ pub fn build_toolbar_window(
             meters_cleared = true;
         }
 
+        let active_notice = {
+            let mut guard = transient_notice.borrow_mut();
+            match guard.as_ref() {
+                Some((msg, expires)) if now < *expires => Some(msg.clone()),
+                Some(_) => {
+                    *guard = None;
+                    None
+                }
+                None => None,
+            }
+        };
+
         let tooltip = snap.warning.or(snap.live_snippet);
-        if tooltip != prev_tooltip {
+        if active_notice.is_none() && tooltip != prev_tooltip {
             status_label.set_tooltip_text(tooltip.as_deref());
             prev_tooltip = tooltip;
         }
@@ -343,12 +389,37 @@ pub fn build_toolbar_window(
             prev_can_retry = snap.can_retry;
         }
 
-        if snap.status_label != prev_status {
-            status_label.set_text(&snap.status_label);
-            if snap.state == RecordingState::Transcribing {
-                wave_box.set_tooltip_text(Some(&snap.status_label));
+        if let Some(msg) = active_notice.as_ref() {
+            if !prev_notice_active || prev_status != *msg {
+                status_label.set_text(msg);
+                status_label.set_tooltip_text(Some(
+                    "At least one audio source must stay enabled; audio sources cannot be changed mid-recording.",
+                ));
+                status_label.set_visible(true);
+                saved_icon.set_visible(false);
+                prev_status = msg.clone();
             }
-            prev_status = snap.status_label;
+            prev_notice_active = true;
+        } else {
+            if prev_notice_active {
+                let show_status_text = matches!(
+                    snap.state,
+                    RecordingState::Initializing
+                        | RecordingState::Finalizing
+                        | RecordingState::Error(_)
+                );
+                status_label.set_visible(show_status_text);
+                saved_icon.set_visible(snap.state == RecordingState::Completed);
+                status_label.set_tooltip_text(prev_tooltip.as_deref());
+                prev_notice_active = false;
+            }
+            if snap.status_label != prev_status {
+                status_label.set_text(&snap.status_label);
+                if snap.state == RecordingState::Transcribing {
+                    wave_box.set_tooltip_text(Some(&snap.status_label));
+                }
+                prev_status = snap.status_label;
+            }
         }
 
         if prev_state.as_ref() != Some(&snap.state) {
@@ -470,4 +541,105 @@ pub fn build_toolbar_window(
     });
 
     window.present();
+}
+
+fn is_capture_active(state: &RecordingState) -> bool {
+    matches!(
+        state,
+        RecordingState::Initializing
+            | RecordingState::Recording
+            | RecordingState::Paused
+            | RecordingState::Finalizing
+    )
+}
+
+fn sync_source_button(btn: &Button, row: &GtkBox, name: &str, enabled: bool, locked: bool) {
+    if enabled {
+        row.remove_css_class("mom-meter-disabled");
+    } else {
+        row.add_css_class("mom-meter-disabled");
+    }
+    btn.set_sensitive(!locked);
+    let label = match (enabled, locked) {
+        (true, true) => format!("{name}: On (locked during recording)"),
+        (false, true) => format!("{name}: Off (locked during recording)"),
+        (true, false) => format!("{name}: On (click to turn off)"),
+        (false, false) => format!("{name}: Off (click to turn on)"),
+    };
+    btn.set_tooltip_text(Some(&label));
+    btn.update_property(&[gtk4::accessible::Property::Label(&label)]);
+}
+
+fn apply_audio_source_toggle(settings: &mut AppSettings, is_mic: bool) -> Result<(), &'static str> {
+    let (next_mic, next_sys) = if is_mic {
+        (!settings.mic_enabled, settings.system_audio_enabled)
+    } else {
+        (settings.mic_enabled, !settings.system_audio_enabled)
+    };
+    if !next_mic && !next_sys {
+        return Err("Keep 1 input on");
+    }
+    settings.mic_enabled = next_mic;
+    settings.system_audio_enabled = next_sys;
+    Ok(())
+}
+
+fn try_toggle_audio_source(
+    is_mic: bool,
+    settings: &Rc<RefCell<AppSettings>>,
+    service: &Rc<RefCell<RecordingService>>,
+    config_path: &Path,
+    transient_notice: &Rc<RefCell<Option<(String, Instant)>>>,
+) {
+    let capture_active = {
+        let svc = service.borrow();
+        is_capture_active(&svc.snapshot(Instant::now()).state)
+    };
+    if capture_active {
+        *transient_notice.borrow_mut() = Some((
+            "Locked while recording".to_string(),
+            Instant::now() + Duration::from_secs(3),
+        ));
+        return;
+    }
+
+    let mut s = settings.borrow_mut();
+    if let Err(msg) = apply_audio_source_toggle(&mut s, is_mic) {
+        *transient_notice.borrow_mut() =
+            Some((msg.to_string(), Instant::now() + Duration::from_secs(3)));
+        return;
+    }
+    if let Err(err) = s.save(config_path) {
+        eprintln!("failed to save audio source toggle: {err}");
+    }
+    service.borrow_mut().update_settings(&s);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_toggle_rejects_disabling_last_enabled_source() {
+        let mut s = AppSettings {
+            mic_enabled: true,
+            system_audio_enabled: false,
+            ..Default::default()
+        };
+        assert!(apply_audio_source_toggle(&mut s, true).is_err());
+        assert!(s.mic_enabled);
+        assert!(!s.system_audio_enabled);
+
+        assert!(apply_audio_source_toggle(&mut s, false).is_ok());
+        assert!(s.mic_enabled);
+        assert!(s.system_audio_enabled);
+
+        assert!(apply_audio_source_toggle(&mut s, true).is_ok());
+        assert!(!s.mic_enabled);
+        assert!(s.system_audio_enabled);
+
+        assert!(apply_audio_source_toggle(&mut s, false).is_err());
+        assert!(!s.mic_enabled);
+        assert!(s.system_audio_enabled);
+    }
 }

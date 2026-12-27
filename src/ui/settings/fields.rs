@@ -7,8 +7,8 @@ use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, CheckButton, DropDown, Entry, FileDialog, Grid, Label,
-    Orientation, StringList, Switch, Window,
+    Align, Box as GtkBox, CheckButton, DropDown, Entry, FileDialog, Grid, Label, Orientation,
+    SizeGroup, StringList, Switch, ToggleButton, Window,
 };
 
 use crate::storage::settings::{
@@ -33,14 +33,14 @@ pub struct SettingsForm {
     pub chk_md: CheckButton,
     pub chk_txt: CheckButton,
     pub chk_srt: CheckButton,
-    pub model_dropdown: DropDown,
+    pub model_tabs: Vec<ToggleButton>,
     pub model_dir_entry: Entry,
     pub whisper_cli_entry: Entry,
     pub lang_dropdown: DropDown,
-    pub backend_dropdown: DropDown,
+    pub backend_tabs: Vec<ToggleButton>,
     pub live_switch: Switch,
     pub retention_dropdown: DropDown,
-    pub theme_dropdown: DropDown,
+    pub theme_tabs: Vec<ToggleButton>,
     pub meters_switch: Switch,
     pub on_top_switch: Switch,
 }
@@ -66,7 +66,7 @@ impl SettingsForm {
                 srt: self.chk_srt.is_active(),
             },
             whisper_model: WHISPER_MODELS
-                .get(self.model_dropdown.selected() as usize)
+                .get(selected_tab_index(&self.model_tabs))
                 .copied()
                 .unwrap_or("base")
                 .to_string(),
@@ -81,7 +81,7 @@ impl SettingsForm {
                 .copied()
                 .unwrap_or("auto")
                 .to_string(),
-            inference_backend: match self.backend_dropdown.selected() {
+            inference_backend: match selected_tab_index(&self.backend_tabs) {
                 1 => InferenceBackend::Cpu,
                 2 => InferenceBackend::Cuda,
                 _ => InferenceBackend::Auto,
@@ -93,7 +93,7 @@ impl SettingsForm {
                 3 => RetentionPolicy::KeepAudioOnly,
                 _ => RetentionPolicy::KeepAll,
             },
-            theme: match self.theme_dropdown.selected() {
+            theme: match selected_tab_index(&self.theme_tabs) {
                 1 => ThemePreference::Light,
                 2 => ThemePreference::Dark,
                 _ => ThemePreference::System,
@@ -105,10 +105,18 @@ impl SettingsForm {
     }
 }
 
-pub fn add_row(grid: &Grid, row: i32, label_text: &str, widget: &impl IsA<gtk4::Widget>) {
+pub fn add_row(
+    grid: &Grid,
+    label_group: &SizeGroup,
+    row: i32,
+    label_text: &str,
+    widget: &impl IsA<gtk4::Widget>,
+) {
     let label = Label::new(Some(label_text));
     label.set_halign(Align::Start);
     label.set_valign(Align::Center);
+    label.set_xalign(0.0);
+    label_group.add_widget(&label);
     grid.attach(&label, 0, row, 1, 1);
     grid.attach(widget, 1, row, 1, 1);
 }
@@ -116,7 +124,58 @@ pub fn add_row(grid: &Grid, row: i32, label_text: &str, widget: &impl IsA<gtk4::
 pub fn build_dropdown(items: &[&str], selected_idx: u32) -> DropDown {
     let dropdown = DropDown::new(Some(StringList::new(items)), None::<gtk4::Expression>);
     dropdown.set_selected(selected_idx);
+    dropdown.set_halign(Align::Start);
     dropdown
+}
+
+pub fn selected_tab_index(tabs: &[ToggleButton]) -> usize {
+    tabs.iter().position(|t| t.is_active()).unwrap_or(0)
+}
+
+pub fn build_text_tabs(items: &[&str], selected_idx: usize) -> (GtkBox, Vec<ToggleButton>) {
+    let container = GtkBox::new(Orientation::Horizontal, 2);
+    container.set_halign(Align::Start);
+    container.add_css_class("mom-segmented");
+
+    let mut tabs = Vec::with_capacity(items.len());
+    for (idx, label) in items.iter().enumerate() {
+        let btn = ToggleButton::with_label(label);
+        btn.add_css_class("mom-seg-btn");
+        if let Some(first) = tabs.first() {
+            btn.set_group(Some(first));
+        }
+        btn.set_active(idx == selected_idx);
+        container.append(&btn);
+        tabs.push(btn);
+    }
+    (container, tabs)
+}
+
+pub fn build_icon_tabs(
+    items: &[(&str, &str)],
+    selected_idx: usize,
+    is_dark: bool,
+) -> (GtkBox, Vec<ToggleButton>) {
+    let container = GtkBox::new(Orientation::Horizontal, 2);
+    container.set_halign(Align::Start);
+    container.add_css_class("mom-segmented");
+
+    let mut tabs = Vec::with_capacity(items.len());
+    for (idx, (icon_name, tooltip)) in items.iter().enumerate() {
+        let btn = ToggleButton::new();
+        btn.add_css_class("mom-seg-btn");
+        btn.add_css_class("mom-seg-icon");
+        btn.set_child(Some(&icons::action(icon_name, is_dark)));
+        btn.set_tooltip_text(Some(tooltip));
+        btn.update_property(&[gtk4::accessible::Property::Label(tooltip)]);
+        if let Some(first) = tabs.first() {
+            btn.set_group(Some(first));
+        }
+        btn.set_active(idx == selected_idx);
+        container.append(&btn);
+        tabs.push(btn);
+    }
+    (container, tabs)
 }
 
 pub fn build_switch(active: bool) -> Switch {
@@ -176,33 +235,35 @@ pub fn format_model_status(model_dir: &Path, model_name: &str) -> String {
 
 pub fn build_model_actions(
     parent_win: &Window,
-    model_dropdown: &DropDown,
+    model_tabs: &[ToggleButton],
     model_dir_entry: &Entry,
+    is_dark: bool,
 ) -> GtkBox {
+    let model_tabs = model_tabs.to_vec();
     let container = GtkBox::new(Orientation::Horizontal, 8);
     let status = Label::new(Some(&format_model_status(
         Path::new(model_dir_entry.text().as_str()),
         WHISPER_MODELS
-            .get(model_dropdown.selected() as usize)
+            .get(selected_tab_index(&model_tabs))
             .copied()
             .unwrap_or("base"),
     )));
     status.set_hexpand(true);
     status.set_xalign(0.0);
 
-    let dl_btn = Button::with_label("Download");
-    let import_btn = Button::with_label("Import…");
+    let dl_btn = icons::icon_button("download", "Download model", is_dark);
+    let import_btn = icons::icon_button("upload", "Import model file…", is_dark);
     container.append(&status);
     container.append(&dl_btn);
     container.append(&import_btn);
 
     let refresh_status = {
-        let model_dropdown = model_dropdown.clone();
+        let model_tabs = model_tabs.clone();
         let model_dir_entry = model_dir_entry.clone();
         let status = status.clone();
         move || {
             let name = WHISPER_MODELS
-                .get(model_dropdown.selected() as usize)
+                .get(selected_tab_index(&model_tabs))
                 .copied()
                 .unwrap_or("base");
             status.set_text(&format_model_status(
@@ -212,9 +273,13 @@ pub fn build_model_actions(
         }
     };
 
-    {
+    for tab in &model_tabs {
         let refresh = refresh_status.clone();
-        model_dropdown.connect_selected_notify(move |_| refresh());
+        tab.connect_toggled(move |btn| {
+            if btn.is_active() {
+                refresh();
+            }
+        });
     }
     {
         let refresh = refresh_status.clone();
@@ -222,13 +287,13 @@ pub fn build_model_actions(
     }
 
     {
-        let model_dropdown = model_dropdown.clone();
+        let model_tabs = model_tabs.clone();
         let model_dir_entry = model_dir_entry.clone();
         let status = status.clone();
         let dl_btn_ref = dl_btn.clone();
         dl_btn.connect_clicked(move |_| {
             let name = WHISPER_MODELS
-                .get(model_dropdown.selected() as usize)
+                .get(selected_tab_index(&model_tabs))
                 .copied()
                 .unwrap_or("base")
                 .to_string();
@@ -266,7 +331,7 @@ pub fn build_model_actions(
 
     {
         let win_ref = parent_win.clone();
-        let model_dropdown = model_dropdown.clone();
+        let model_tabs = model_tabs.clone();
         let model_dir_entry = model_dir_entry.clone();
         let status = status.clone();
         import_btn.connect_clicked(move |_| {
@@ -274,7 +339,7 @@ pub fn build_model_actions(
                 .title("Import Whisper GGML Model")
                 .build();
             let name = WHISPER_MODELS
-                .get(model_dropdown.selected() as usize)
+                .get(selected_tab_index(&model_tabs))
                 .copied()
                 .unwrap_or("base")
                 .to_string();

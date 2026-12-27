@@ -205,6 +205,11 @@ button.mom-icon-btn:active:not(:disabled) {
     opacity: 0.38;
 }
 
+button.mom-icon-btn.mom-meter-icon-btn {
+    min-width: 18px;
+    min-height: 18px;
+}
+
 progressbar.mom-meter trough {
     min-height: 6px;
     min-width: 48px;
@@ -433,4 +438,189 @@ button.mom-btn-danger:hover:not(:disabled) {
 
 button.mom-btn-danger:active:not(:disabled) {
     background-color: rgba(220, 38, 38, 0.96);
+}
+
+/* Settings Window (Scoped) */
+
+window.mom-settings-window .mom-settings-sidebar {
+    padding: 14px 10px;
+    background-color: rgba(255, 255, 255, 0.03);
+    border-right: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+window.mom-settings-window.mom-light .mom-settings-sidebar {
+    background-color: rgba(0, 0, 0, 0.03);
+    border-right-color: rgba(0, 0, 0, 0.10);
+}
+
+window.mom-settings-window .mom-settings-sidebar button.mom-nav-btn {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    border-radius: 10px;
+    padding: 8px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    opacity: 0.72;
+    transition: background-color 150ms ease, opacity 150ms ease;
+}
+
+window.mom-settings-window .mom-settings-sidebar button.mom-nav-btn:hover:not(:checked) {
+    opacity: 0.95;
+    background-color: rgba(255, 255, 255, 0.07);
+}
+
+window.mom-settings-window.mom-light .mom-settings-sidebar button.mom-nav-btn:hover:not(:checked) {
+    background-color: rgba(0, 0, 0, 0.05);
+}
+
+window.mom-settings-window .mom-settings-sidebar button.mom-nav-btn:checked {
+    opacity: 1.0;
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+window.mom-settings-window.mom-light .mom-settings-sidebar button.mom-nav-btn:checked {
+    background-color: rgba(0, 0, 0, 0.09);
+}
+
+window.mom-settings-window .mom-settings-top-tabs {
+    margin: 12px 12px 2px 12px;
+    padding: 3px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+window.mom-settings-window.mom-light .mom-settings-top-tabs {
+    background-color: rgba(0, 0, 0, 0.05);
+    border-color: rgba(0, 0, 0, 0.10);
+}
+
+window.mom-settings-window .mom-settings-top-tabs button.mom-nav-btn {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    border-radius: 999px;
+    padding: 5px 12px;
+    min-height: 24px;
+    font-size: 12px;
+    font-weight: 600;
+    opacity: 0.72;
+    transition: background-color 150ms ease, opacity 150ms ease;
+}
+
+window.mom-settings-window .mom-settings-top-tabs button.mom-nav-btn:hover:not(:checked) {
+    opacity: 0.95;
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+window.mom-settings-window.mom-light .mom-settings-top-tabs button.mom-nav-btn:hover:not(:checked) {
+    background-color: rgba(0, 0, 0, 0.06);
+}
+
+window.mom-settings-window .mom-settings-top-tabs button.mom-nav-btn:checked {
+    opacity: 1.0;
+    background-color: rgba(255, 255, 255, 0.18);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+window.mom-settings-window.mom-light .mom-settings-top-tabs button.mom-nav-btn:checked {
+    background-color: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+window.mom-settings-window .mom-settings-section-title {
+    font-size: 16px;
+    font-weight: 700;
+}
+
+window.mom-settings-window .dim-label {
+    opacity: 0.72;
+}
+
+window.mom-settings-window button:not(.toggle) {
+    border-radius: 999px;
+}
+
+window.mom-settings-window .mom-segmented {
+    padding: 3px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+window.mom-settings-window.mom-light .mom-segmented {
+    background-color: rgba(0, 0, 0, 0.05);
+    border-color: rgba(0, 0, 0, 0.10);
+}
+
+window.mom-settings-window .mom-segmented button.mom-seg-btn {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    border-radius: 999px;
+    padding: 4px 12px;
+    min-height: 24px;
+    font-size: 12px;
+    font-weight: 600;
+    opacity: 0.72;
+    transition: background-color 150ms ease, opacity 150ms ease;
+}
+
+window.mom-settings-window .mom-segmented button.mom-seg-btn.mom-seg-icon {
+    padding: 4px 10px;
+    min-width: 34px;
+}
+
+window.mom-settings-window .mom-segmented button.mom-seg-btn:hover:not(:checked) {
+    opacity: 0.95;
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+window.mom-settings-window.mom-light .mom-segmented button.mom-seg-btn:hover:not(:checked) {
+    background-color: rgba(0, 0, 0, 0.06);
+}
+
+window.mom-settings-window .mom-segmented button.mom-seg-btn:checked {
+    opacity: 1.0;
+    background-color: rgba(255, 255, 255, 0.18);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+window.mom-settings-window.mom-light .mom-segmented button.mom-seg-btn:checked {
+    background-color: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+window.mom-settings-window button.mom-quit-btn {
+    background-color: transparent;
+    background-image: none;
+    border: 1.5px solid rgba(248, 113, 113, 0.78);
+    color: #fca5a5;
+    border-radius: 999px;
+    padding: 6px 16px;
+    font-weight: 600;
+    transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+window.mom-settings-window button.mom-quit-btn:hover:not(:disabled) {
+    background-color: rgba(239, 68, 68, 0.16);
+    border-color: #f87171;
+}
+
+window.mom-settings-window button.mom-quit-btn:active:not(:disabled) {
+    background-color: rgba(239, 68, 68, 0.26);
+}
+
+window.mom-settings-window.mom-light button.mom-quit-btn {
+    color: #dc2626;
+    border-color: rgba(220, 38, 38, 0.75);
+}
+
+window.mom-settings-window.mom-light button.mom-quit-btn:hover:not(:disabled) {
+    background-color: rgba(239, 68, 68, 0.10);
+    border-color: #dc2626;
 }

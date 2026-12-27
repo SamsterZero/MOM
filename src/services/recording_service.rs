@@ -131,6 +131,11 @@ impl RecordingService {
         }
     }
 
+    pub fn with_store(mut self, store: RecordingStore) -> Self {
+        self.store = Some(store);
+        self
+    }
+
     pub fn store(&self) -> Option<&RecordingStore> {
         self.store.as_ref()
     }
@@ -327,18 +332,24 @@ impl RecordingService {
     pub fn stop(&mut self, now: Instant) -> Result<(), TransitionError> {
         self.session.begin_finalizing(now)?;
         self.current_segment_mixed = None;
-        if let Some(worker) = self.live_worker.take() {
-            worker.stop();
-        }
+        let live_worker = self.live_worker.take();
         let active = self.active_capture.take();
         let segments = std::mem::take(&mut self.segments);
         let Some(dir) = self.session_dir.clone() else {
+            if let Some(worker) = live_worker {
+                worker.stop();
+            }
             self.session.fail("missing session directory");
             return Ok(());
         };
 
-        self.jobs
-            .spawn_finalize(move || finalize_segments(active, segments, &dir));
+        self.jobs.spawn_finalize(move || {
+            let res = finalize_segments(active, segments, &dir);
+            if let Some(worker) = live_worker {
+                worker.stop();
+            }
+            res
+        });
         Ok(())
     }
 
@@ -354,22 +365,22 @@ impl RecordingService {
                 to: RecordingState::Transcribing,
             });
         }
-        let Some(mixed_path) = record.mixed_path.clone() else {
-            return Ok(());
-        };
+        let mixed_path = record.mixed_wav_path();
         if !mixed_path.exists() {
             self.session.fail("mixed audio file missing for retry");
             return Ok(());
         }
 
+        let mic_path = record.existing_mic_path();
+        let system_path = record.existing_system_path();
         let artifacts = CaptureArtifacts {
-            mic_path: record.mic_path.clone(),
-            system_path: record.system_path.clone(),
+            mic_path: mic_path.clone(),
+            system_path: system_path.clone(),
             mixed_path,
         };
         let mut retry_cfg = self.transcribe_cfg.clone();
-        retry_cfg.mic_enabled = record.mic_path.is_some();
-        retry_cfg.system_audio_enabled = record.system_path.is_some();
+        retry_cfg.mic_enabled = mic_path.is_some();
+        retry_cfg.system_audio_enabled = system_path.is_some();
         retry_cfg.retention_policy = record.retention_policy;
 
         self.session.begin_initializing()?;
@@ -377,7 +388,7 @@ impl RecordingService {
         self.session.begin_finalizing(Instant::now())?;
         self.session.begin_transcribing()?;
 
-        self.session_dir = Some(record.session_dir.clone());
+        self.session_dir = Some(record.output_dir.clone());
         self.started_at_iso = Some(record.started_at.clone());
         self.last_artifacts = Some(artifacts.clone());
         self.current_record = Some(record);
@@ -400,12 +411,7 @@ impl RecordingService {
                 to: RecordingState::Transcribing,
             });
         }
-        let transcript_json = record
-            .export_paths
-            .iter()
-            .find(|p| p.extension().and_then(|e| e.to_str()) == Some("json") && p.exists())
-            .cloned()
-            .unwrap_or_else(|| record.session_dir.join("transcript.json"));
+        let transcript_json = record.transcript_json_path();
         if !transcript_json.exists() {
             self.session
                 .fail("usable transcript.json missing for export retry");
@@ -417,7 +423,7 @@ impl RecordingService {
         self.session.begin_finalizing(Instant::now())?;
         self.session.begin_transcribing()?;
 
-        let out_dir = record.session_dir.clone();
+        let out_dir = record.output_dir.clone();
         let formats = self.transcribe_cfg.export_formats.clone();
         self.session_dir = Some(out_dir.clone());
         self.started_at_iso = Some(record.started_at.clone());
@@ -442,7 +448,7 @@ impl RecordingService {
         }
         if let Some(rec) = self.current_record.clone()
             && rec.status == RecordingStatus::ExportFailed
-            && rec.session_dir.join("transcript.json").exists()
+            && rec.transcript_json_path().exists()
         {
             return self.retry_export_history_record(rec);
         }
@@ -601,7 +607,7 @@ impl RecordingService {
             Ok(exports) => {
                 self.last_exports = exports.clone();
                 if let Some(rec) = self.current_record.as_mut() {
-                    match complete_and_apply_retention(self.store.as_ref(), rec, exports) {
+                    match complete_and_apply_retention(self.store.as_ref(), rec) {
                         Ok(Some(warn)) => {
                             logging::warn(&warn);
                             self.warning = Some(warn);
