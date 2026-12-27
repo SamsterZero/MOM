@@ -35,8 +35,13 @@ git clone https://github.com/ggml-org/whisper.cpp.git
 cd whisper.cpp
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j"$(nproc)"
-sudo install -m 755 build/bin/whisper-cli /usr/local/bin/whisper-cli
+sudo cmake --install build --prefix /usr/local
+echo "/usr/local/lib64" | sudo tee /etc/ld.so.conf.d/whisper-local.conf >/dev/null
+echo "/usr/local/lib" | sudo tee -a /etc/ld.so.conf.d/whisper-local.conf >/dev/null
+sudo ldconfig
 ```
+
+Alternatively, pass `-DBUILD_SHARED_LIBS=OFF` to `cmake -B build` to produce a self-contained static `whisper-cli` binary that does not require installing shared libraries from `build/`.
 
 ### Optional CUDA Build (NVIDIA GPUs)
 
@@ -45,8 +50,13 @@ If you have the CUDA toolkit installed (`nvcc` in `PATH`):
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON
 cmake --build build -j"$(nproc)"
-sudo install -m 755 build/bin/whisper-cli /usr/local/bin/whisper-cli
+sudo cmake --install build --prefix /usr/local
+echo "/usr/local/lib64" | sudo tee /etc/ld.so.conf.d/whisper-local.conf >/dev/null
+echo "/usr/local/lib" | sudo tee -a /etc/ld.so.conf.d/whisper-local.conf >/dev/null
+sudo ldconfig
 ```
+
+Using `cmake --install` + `ldconfig` (or `-DBUILD_SHARED_LIBS=OFF`) ensures `whisper-cli` continues to work after the `whisper.cpp/build` directory is removed.
 
 > **Automatic Fallback:** In Mom's Settings, setting **Inference backend** to `Auto` or `CUDA` runs `whisper-cli` with GPU acceleration when available and automatically falls back to CPU (`-ng`) if GPU/CUDA initialization fails.
 

@@ -1,10 +1,13 @@
 mod fields;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::mpsc;
+use std::time::Duration;
 
 use gtk4::gio;
+use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, Button, CheckButton, Entry, Grid, Label,
@@ -279,21 +282,64 @@ pub fn open_settings_window(
     );
     row += 1;
 
-    let cli_found = crate::transcription::whisper::WhisperCliEngine::find_binary(
-        current.whisper_cli_path.as_deref(),
-    )
-    .is_some();
-    let backend_hint_text = if cli_found {
-        "Auto/CUDA automatically falls back to CPU (-ng) if GPU initialization fails."
-    } else {
-        "whisper-cli not found — set the binary path above or install whisper.cpp."
-    };
-    let backend_hint = Label::new(Some(backend_hint_text));
+    let backend_hint = Label::new(Some("Checking whisper-cli availability…"));
     backend_hint.set_halign(Align::Start);
     backend_hint.set_wrap(true);
     backend_hint.add_css_class("dim-label");
     transcription_grid.attach(&backend_hint, 1, row, 1, 1);
     row += 1;
+
+    let cli_check_gen = Rc::new(Cell::new(0u64));
+    let trigger_cli_check = {
+        let backend_hint = backend_hint.clone();
+        let cli_check_gen = Rc::clone(&cli_check_gen);
+        move |raw_path: &str| {
+            let trimmed = raw_path.trim();
+            let path = (!trimmed.is_empty()).then(|| PathBuf::from(trimmed));
+            let next_gen = cli_check_gen.get().wrapping_add(1);
+            cli_check_gen.set(next_gen);
+
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let found =
+                    crate::transcription::whisper::WhisperCliEngine::find_binary(path.as_deref())
+                        .is_some();
+                let _ = tx.send(found);
+            });
+
+            let hint = backend_hint.clone();
+            let gen_ref = Rc::clone(&cli_check_gen);
+            glib::timeout_add_local(Duration::from_millis(40), move || match rx.try_recv() {
+                Ok(found) => {
+                    if gen_ref.get() == next_gen {
+                        let text = if found {
+                            "Auto/CUDA automatically falls back to CPU (-ng) if GPU initialization fails."
+                        } else {
+                            "whisper-cli not found — set the binary path above or install whisper.cpp."
+                        };
+                        hint.set_text(text);
+                    }
+                    glib::ControlFlow::Break
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    if gen_ref.get() != next_gen {
+                        glib::ControlFlow::Break
+                    } else {
+                        glib::ControlFlow::Continue
+                    }
+                }
+                Err(mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+            });
+        }
+    };
+
+    trigger_cli_check(&whisper_cli_entry.text());
+    {
+        let trigger = trigger_cli_check.clone();
+        whisper_cli_entry.connect_changed(move |entry| {
+            trigger(&entry.text());
+        });
+    }
 
     let live_switch = build_switch(current.live_transcription);
     add_row(

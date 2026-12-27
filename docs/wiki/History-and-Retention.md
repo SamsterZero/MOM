@@ -4,7 +4,7 @@
 
 Click the **History** button on the toolbar to open **Mom Recording History**:
 
-- **Search & Filter:** Filter recordings by title or status (`All`, `Completed`, `Interrupted`, `Recovered`, `Transcription Failed`, `Export Failed`).
+- **Search & Filter:** Filter loaded recordings by title or status (`All`, `Completed`, `Interrupted`, `Recovered`, `Transcription Failed`, `Export Failed`). Searches cover only currently loaded recordings (the first 50 by default); click **Load More** to load and search older records, otherwise matching older entries will not appear and may show `"No matching recordings found."`
 - **Date & Time Display:** Records are grouped by local date (`dd MMM YYYY`, e.g. `24 Dec 2026`) with the local start time in 12-hour format (`hh:mm AM/PM`) in the left column and total duration (`mm:ss`) on the right.
   - Note: SQLite stores `started_at` in UTC ISO-8601 format for consistent chronological sorting; the UI converts it to your system's local timezone.
 - **Open Folder:** Click a recording's title/details row to open its session directory in your file manager.
@@ -13,7 +13,7 @@ Click the **History** button on the toolbar to open **Mom Recording History**:
 
 ## Retention Policies
 
-Retention runs **only after** a recording reaches `Completed` status (failed or interrupted recordings always preserve source audio):
+Retention runs **only after** a recording reaches `Completed` status (failed or interrupted recordings always preserve source audio). Reaching `Completed` does **not** guarantee that tracked audio or export files were deleted — if retention cleanup fails or is still pending, those files remain on disk. Always check the recording's retention status in History and verify remaining files in the recording folder before relying on deletion.
 
 <!-- coderabbit-ai-generated:v1 -->
 

@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -245,31 +245,25 @@ pub fn build_toolbar_window(
         });
     }
 
+    let transient_notice: Rc<RefCell<Option<(String, Instant)>>> = Rc::new(RefCell::new(None));
+
     // Wire Mic & System meter toggle buttons
     {
         let settings = Rc::clone(&settings);
         let service = Rc::clone(&service);
         let config_path = config_path.clone();
+        let notice = Rc::clone(&transient_notice);
         mic_btn.connect_clicked(move |_| {
-            let mut s = settings.borrow_mut();
-            s.mic_enabled = !s.mic_enabled;
-            if let Err(err) = s.save(&config_path) {
-                eprintln!("failed to save mic toggle: {err}");
-            }
-            service.borrow_mut().update_settings(&s);
+            try_toggle_audio_source(true, &settings, &service, &config_path, &notice);
         });
     }
     {
         let settings = Rc::clone(&settings);
         let service = Rc::clone(&service);
         let config_path = config_path.clone();
+        let notice = Rc::clone(&transient_notice);
         sys_btn.connect_clicked(move |_| {
-            let mut s = settings.borrow_mut();
-            s.system_audio_enabled = !s.system_audio_enabled;
-            if let Err(err) = s.save(&config_path) {
-                eprintln!("failed to save system audio toggle: {err}");
-            }
-            service.borrow_mut().update_settings(&s);
+            try_toggle_audio_source(false, &settings, &service, &config_path, &notice);
         });
     }
 
@@ -313,8 +307,9 @@ pub fn build_toolbar_window(
     let mut prev_tooltip: Option<String> = None;
     let mut prev_can_retry = false;
     let mut meters_cleared = true;
-    let mut prev_mic_enabled: Option<bool> = None;
-    let mut prev_sys_enabled: Option<bool> = None;
+    let mut prev_mic_state: Option<(bool, bool)> = None;
+    let mut prev_sys_state: Option<(bool, bool)> = None;
+    let mut prev_notice_active = false;
 
     glib::timeout_add_local(Duration::from_millis(100), move || {
         let _keep_tray_alive = &tray_handle;
@@ -324,6 +319,7 @@ pub fn build_toolbar_window(
         let snap = svc.snapshot(now);
         drop(svc);
 
+        let capture_active = is_capture_active(&snap.state);
         let (show_meters, mic_enabled, sys_enabled) = {
             let s = settings.borrow();
             (s.show_audio_meters, s.mic_enabled, s.system_audio_enabled)
@@ -331,25 +327,25 @@ pub fn build_toolbar_window(
         if meters_box.is_visible() != show_meters {
             meters_box.set_visible(show_meters);
         }
-        if prev_mic_enabled != Some(mic_enabled) {
-            if mic_enabled {
-                mic_row.remove_css_class("mom-meter-disabled");
-                mic_btn.set_tooltip_text(Some("Microphone: On (click to turn off)"));
-            } else {
-                mic_row.add_css_class("mom-meter-disabled");
-                mic_btn.set_tooltip_text(Some("Microphone: Off (click to turn on)"));
-            }
-            prev_mic_enabled = Some(mic_enabled);
+        if prev_mic_state != Some((mic_enabled, capture_active)) {
+            sync_source_button(
+                &mic_btn,
+                &mic_row,
+                "Microphone",
+                mic_enabled,
+                capture_active,
+            );
+            prev_mic_state = Some((mic_enabled, capture_active));
         }
-        if prev_sys_enabled != Some(sys_enabled) {
-            if sys_enabled {
-                sys_row.remove_css_class("mom-meter-disabled");
-                sys_btn.set_tooltip_text(Some("System audio: On (click to turn off)"));
-            } else {
-                sys_row.add_css_class("mom-meter-disabled");
-                sys_btn.set_tooltip_text(Some("System audio: Off (click to turn on)"));
-            }
-            prev_sys_enabled = Some(sys_enabled);
+        if prev_sys_state != Some((sys_enabled, capture_active)) {
+            sync_source_button(
+                &sys_btn,
+                &sys_row,
+                "System audio",
+                sys_enabled,
+                capture_active,
+            );
+            prev_sys_state = Some((sys_enabled, capture_active));
         }
 
         let formatted_time = format_duration(snap.audio_elapsed);
@@ -370,8 +366,20 @@ pub fn build_toolbar_window(
             meters_cleared = true;
         }
 
+        let active_notice = {
+            let mut guard = transient_notice.borrow_mut();
+            match guard.as_ref() {
+                Some((msg, expires)) if now < *expires => Some(msg.clone()),
+                Some(_) => {
+                    *guard = None;
+                    None
+                }
+                None => None,
+            }
+        };
+
         let tooltip = snap.warning.or(snap.live_snippet);
-        if tooltip != prev_tooltip {
+        if active_notice.is_none() && tooltip != prev_tooltip {
             status_label.set_tooltip_text(tooltip.as_deref());
             prev_tooltip = tooltip;
         }
@@ -381,12 +389,37 @@ pub fn build_toolbar_window(
             prev_can_retry = snap.can_retry;
         }
 
-        if snap.status_label != prev_status {
-            status_label.set_text(&snap.status_label);
-            if snap.state == RecordingState::Transcribing {
-                wave_box.set_tooltip_text(Some(&snap.status_label));
+        if let Some(msg) = active_notice.as_ref() {
+            if !prev_notice_active || prev_status != *msg {
+                status_label.set_text(msg);
+                status_label.set_tooltip_text(Some(
+                    "At least one audio source must stay enabled; audio sources cannot be changed mid-recording.",
+                ));
+                status_label.set_visible(true);
+                saved_icon.set_visible(false);
+                prev_status = msg.clone();
             }
-            prev_status = snap.status_label;
+            prev_notice_active = true;
+        } else {
+            if prev_notice_active {
+                let show_status_text = matches!(
+                    snap.state,
+                    RecordingState::Initializing
+                        | RecordingState::Finalizing
+                        | RecordingState::Error(_)
+                );
+                status_label.set_visible(show_status_text);
+                saved_icon.set_visible(snap.state == RecordingState::Completed);
+                status_label.set_tooltip_text(prev_tooltip.as_deref());
+                prev_notice_active = false;
+            }
+            if snap.status_label != prev_status {
+                status_label.set_text(&snap.status_label);
+                if snap.state == RecordingState::Transcribing {
+                    wave_box.set_tooltip_text(Some(&snap.status_label));
+                }
+                prev_status = snap.status_label;
+            }
         }
 
         if prev_state.as_ref() != Some(&snap.state) {
@@ -508,4 +541,105 @@ pub fn build_toolbar_window(
     });
 
     window.present();
+}
+
+fn is_capture_active(state: &RecordingState) -> bool {
+    matches!(
+        state,
+        RecordingState::Initializing
+            | RecordingState::Recording
+            | RecordingState::Paused
+            | RecordingState::Finalizing
+    )
+}
+
+fn sync_source_button(btn: &Button, row: &GtkBox, name: &str, enabled: bool, locked: bool) {
+    if enabled {
+        row.remove_css_class("mom-meter-disabled");
+    } else {
+        row.add_css_class("mom-meter-disabled");
+    }
+    btn.set_sensitive(!locked);
+    let label = match (enabled, locked) {
+        (true, true) => format!("{name}: On (locked during recording)"),
+        (false, true) => format!("{name}: Off (locked during recording)"),
+        (true, false) => format!("{name}: On (click to turn off)"),
+        (false, false) => format!("{name}: Off (click to turn on)"),
+    };
+    btn.set_tooltip_text(Some(&label));
+    btn.update_property(&[gtk4::accessible::Property::Label(&label)]);
+}
+
+fn apply_audio_source_toggle(settings: &mut AppSettings, is_mic: bool) -> Result<(), &'static str> {
+    let (next_mic, next_sys) = if is_mic {
+        (!settings.mic_enabled, settings.system_audio_enabled)
+    } else {
+        (settings.mic_enabled, !settings.system_audio_enabled)
+    };
+    if !next_mic && !next_sys {
+        return Err("Keep 1 input on");
+    }
+    settings.mic_enabled = next_mic;
+    settings.system_audio_enabled = next_sys;
+    Ok(())
+}
+
+fn try_toggle_audio_source(
+    is_mic: bool,
+    settings: &Rc<RefCell<AppSettings>>,
+    service: &Rc<RefCell<RecordingService>>,
+    config_path: &Path,
+    transient_notice: &Rc<RefCell<Option<(String, Instant)>>>,
+) {
+    let capture_active = {
+        let svc = service.borrow();
+        is_capture_active(&svc.snapshot(Instant::now()).state)
+    };
+    if capture_active {
+        *transient_notice.borrow_mut() = Some((
+            "Locked while recording".to_string(),
+            Instant::now() + Duration::from_secs(3),
+        ));
+        return;
+    }
+
+    let mut s = settings.borrow_mut();
+    if let Err(msg) = apply_audio_source_toggle(&mut s, is_mic) {
+        *transient_notice.borrow_mut() =
+            Some((msg.to_string(), Instant::now() + Duration::from_secs(3)));
+        return;
+    }
+    if let Err(err) = s.save(config_path) {
+        eprintln!("failed to save audio source toggle: {err}");
+    }
+    service.borrow_mut().update_settings(&s);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_toggle_rejects_disabling_last_enabled_source() {
+        let mut s = AppSettings {
+            mic_enabled: true,
+            system_audio_enabled: false,
+            ..Default::default()
+        };
+        assert!(apply_audio_source_toggle(&mut s, true).is_err());
+        assert!(s.mic_enabled);
+        assert!(!s.system_audio_enabled);
+
+        assert!(apply_audio_source_toggle(&mut s, false).is_ok());
+        assert!(s.mic_enabled);
+        assert!(s.system_audio_enabled);
+
+        assert!(apply_audio_source_toggle(&mut s, true).is_ok());
+        assert!(!s.mic_enabled);
+        assert!(s.system_audio_enabled);
+
+        assert!(apply_audio_source_toggle(&mut s, false).is_err());
+        assert!(!s.mic_enabled);
+        assert!(s.system_audio_enabled);
+    }
 }
